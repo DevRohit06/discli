@@ -1048,7 +1048,7 @@ List members of a server.
   "event": "response",
   "ok": true,
   "members": [
-    {"id": "111", "name": "alice", "nick": null, "bot": false}
+    {"id": "111", "name": "alice", "global_name": "Alice", "display_name": "Alice", "nick": null, "bot": false}
   ],
   "req_id": "80"
 }
@@ -1059,6 +1059,8 @@ List members of a server.
 | `guild_id` | yes | string | Server ID |
 | `limit` | no | integer | Max members to return (default: 50) |
 | `req_id` | no | string | Correlation ID |
+
+`global_name` is the user's account-wide display name (`null` when unset). `display_name` is what Discord shows in this server: the server nickname, else `global_name`, else the username.
 
 ### member_info
 
@@ -1078,6 +1080,8 @@ Get details about a specific member.
   "ok": true,
   "id": "111",
   "name": "alice",
+  "global_name": "Alice",
+  "display_name": "Alice",
   "nick": null,
   "bot": false,
   "roles": [{"id": "222", "name": "Admin"}],

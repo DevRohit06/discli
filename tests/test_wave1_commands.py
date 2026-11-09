@@ -204,6 +204,80 @@ def test_member_nick_requires_a_value(monkeypatch):
 
 
 
+class _NamedMember:
+    """Member with distinct username, global name, and server nickname."""
+
+    def __init__(self, member_id, username, global_name, nick):
+        self.id = member_id
+        self._username = username
+        self.global_name = global_name
+        self.nick = nick
+        self.bot = False
+        self.roles = []
+        self.joined_at = None
+
+    @property
+    def display_name(self):
+        return self.nick or self.global_name or self._username
+
+    def __str__(self):
+        return self._username
+
+
+def test_member_info_includes_global_and_display_name(monkeypatch):
+    member = _NamedMember(789, "alice_123", "Alice Chen", None)
+
+    class FakeGuild:
+        name = "Test"
+
+        def get_member(self, member_id):
+            return None
+
+        async def fetch_member(self, member_id):
+            return member
+
+    result = _run(
+        monkeypatch,
+        _guild_client(FakeGuild()),
+        ["--json", "member", "info", "123", "789"],
+    )
+
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert data["name"] == "alice_123"
+    assert data["global_name"] == "Alice Chen"
+    assert data["display_name"] == "Alice Chen"
+    assert data["nick"] is None
+
+
+def test_member_list_includes_global_and_display_name(monkeypatch):
+    members = [
+        _NamedMember(1, "alice_123", "Alice Chen", "Ali"),
+        _NamedMember(2, "bob_456", None, None),
+    ]
+
+    class FakeGuild:
+        name = "Test"
+
+        async def fetch_members(self, limit=None):
+            for member in members:
+                yield member
+
+    result = _run(
+        monkeypatch,
+        _guild_client(FakeGuild()),
+        ["--json", "member", "list", "123"],
+    )
+
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert [(m["global_name"], m["display_name"]) for m in data] == [
+        ("Alice Chen", "Ali"),
+        (None, "bob_456"),
+    ]
+
+# ── server audit-log / edit ────────────────────────────────────────
+
 
 def _audit_entry():
     return SimpleNamespace(

@@ -1398,6 +1398,8 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
             members.append({
                 "id": str(m.id),
                 "name": str(m),
+                "global_name": m.global_name,
+                "display_name": m.display_name,
                 "nick": m.nick,
                 "bot": m.bot,
             })
@@ -1418,6 +1420,8 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
             "ok": True,
             "id": str(member.id),
             "name": str(member),
+            "global_name": member.global_name,
+            "display_name": member.display_name,
             "nick": member.nick,
             "bot": member.bot,
             "roles": [
