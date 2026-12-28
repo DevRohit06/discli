@@ -428,6 +428,8 @@ def _apply_guild(existing_channels=(), existing_roles=(), created=None):
         name = "Test"
         description = None
         verification_level = SimpleNamespace(name="medium")
+        default_notifications = SimpleNamespace(name="all_messages")
+        explicit_content_filter = SimpleNamespace(name="disabled")
 
         async def fetch_channels(self):
             return list(existing_channels)
@@ -566,6 +568,8 @@ def test_export_omits_everyone_and_managed_roles(monkeypatch):
         name = "Test"
         description = None
         verification_level = SimpleNamespace(name="medium")
+        default_notifications = SimpleNamespace(name="all_messages")
+        explicit_content_filter = SimpleNamespace(name="disabled")
 
         async def fetch_channels(self):
             return []
@@ -729,6 +733,8 @@ async def test_export_resolves_categories_without_the_guild_cache():
         name = "Test"
         description = None
         verification_level = SimpleNamespace(name="medium")
+        default_notifications = SimpleNamespace(name="all_messages")
+        explicit_content_filter = SimpleNamespace(name="disabled")
 
         async def fetch_channels(self):
             return [category, _RestChannel(10, "general", category_id=100),

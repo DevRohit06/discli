@@ -22,6 +22,7 @@ rather than a side effect of this one.
 
 from __future__ import annotations
 
+import enum
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,6 +32,7 @@ import discord
 
 from discli.client import run_rest
 from discli.commands.server import server_group
+from discli.errors import SpecValidationError
 from discli.utils import output, resolve_guild
 
 SPEC_VERSION = 1
@@ -41,7 +43,70 @@ CREATABLE_TYPES = {"text", "voice", "category", "forum"}
 ROLE_FIELDS = ("color", "hoist", "mentionable", "permissions")
 CHANNEL_FIELDS = ("type", "category", "topic", "slowmode", "nsfw", "overwrites")
 
-GUILD_FIELDS = ("name", "description", "verification_level")
+GUILD_FIELDS = (
+    "name",
+    "description",
+    "verification_level",
+    "default_message_notifications",
+    "explicit_content_filter",
+)
+
+# Spec fields that carry Discord enum names, mapped to their discord.py enum class.
+# Enum member names are not stable casing across discord.py releases (2.7.1 names
+# VerificationLevel members in lowercase: none/low/medium/...), so every value is
+# matched through normalize_enum_value() — never by case-tweaking the string here.
+GUILD_ENUM_FIELDS: dict[str, type[enum.Enum]] = {
+    "verification_level": discord.VerificationLevel,
+    "default_message_notifications": discord.NotificationLevel,
+    "explicit_content_filter": discord.ContentFilter,
+}
+
+
+def _enum_map(enum_cls: type[enum.Enum]) -> dict[str, enum.Enum]:
+    """Members keyed by lower-cased name — the only casing-stable match key."""
+    return {member.name.lower(): member for member in enum_cls}
+
+
+def normalize_enum_value(field_name: str, value, enum_cls: type[enum.Enum]) -> enum.Enum:
+    """Turn a spec string into a member of ``enum_cls``.
+
+    The one shared place where spec text becomes a Discord enum, so every
+    enum field in a spec — current and future — gets the same
+    case-insensitive behaviour: strip whitespace, lower-case, match.
+    A value that is not in the map raises SpecValidationError naming the
+    field, the bad value, and every valid value.
+    """
+    if isinstance(value, enum.Enum):
+        return value
+    normalized = str(value).strip().lower()
+    members = _enum_map(enum_cls)
+    if normalized not in members:
+        valid = ", ".join(member.name.lower() for member in enum_cls)
+        raise SpecValidationError(
+            f"Invalid value '{value}' for field '{field_name}'. "
+            f"Valid values: {valid}."
+        )
+    return members[normalized]
+
+
+def validate_spec(spec: dict) -> None:
+    """Check every enum field in the spec against its enum map.
+
+    Runs before any Discord API call. Collects all bad fields and raises one
+    SpecValidationError listing them, so a bad spec fails early and predictably
+    instead of leaving the server half-applied.
+    """
+    problems: list[str] = []
+    server = spec.get("server") or {}
+    for field_name, enum_cls in GUILD_ENUM_FIELDS.items():
+        if field_name not in server or server[field_name] is None:
+            continue
+        try:
+            normalize_enum_value(field_name, server[field_name], enum_cls)
+        except SpecValidationError as exc:
+            problems.append(str(exc))
+    if problems:
+        raise SpecValidationError("\n".join(problems))
 
 
 
@@ -152,6 +217,8 @@ async def build_spec(guild) -> dict:
             "name": guild.name,
             "description": guild.description,
             "verification_level": guild.verification_level.name,
+            "default_message_notifications": guild.default_notifications.name,
+            "explicit_content_filter": guild.explicit_content_filter.name,
         },
         # @everyone is created by Discord and cannot change; managed roles belong to integrations.
         "roles": [
@@ -224,6 +291,11 @@ def _compare(kind, name, current: dict, desired: dict, fields) -> Change:
         have = current.get(key)
         if key == "permissions" or key == "overwrites":
             if _normalise(have) != _normalise(want):
+                differences[key] = (have, want)
+        elif key in GUILD_ENUM_FIELDS:
+            # Enum fields compare case-insensitively: a spec that says "LOW"
+            # is the same as the "low" the live server exports.
+            if str(have).strip().lower() != str(want).strip().lower():
                 differences[key] = (have, want)
         elif have != want:
             differences[key] = (have, want)
@@ -366,8 +438,12 @@ def server_apply(ctx, server, spec_file, dry_run, prune, reason):
 
     def action(client):
         async def _action(client):
-            guild = await resolve_guild(client, server)
             spec = load_spec(spec_file)
+            # Validate every enum field before any Discord call: a bad value
+            # must fail fast, never leave the server half-applied, and reach
+            # the user as a clear error rather than the generic catch-all.
+            validate_spec(spec)
+            guild = await resolve_guild(client, server)
             live = await build_spec(guild)
             changes = diff_spec(spec, live)
             counts = summarise(changes)
@@ -414,8 +490,10 @@ def server_apply(ctx, server, spec_file, dry_run, prune, reason):
             for change in [c for c in actionable if c.kind == "server"]:
                 kwargs = {}
                 for field_name, (_current, desired) in change.fields.items():
-                    if field_name == "verification_level":
-                        kwargs["verification_level"] = discord.VerificationLevel[str(desired).upper()]
+                    if field_name in GUILD_ENUM_FIELDS:
+                        kwargs[field_name] = normalize_enum_value(
+                            field_name, desired, GUILD_ENUM_FIELDS[field_name]
+                        )
                     else:
                         kwargs[field_name] = desired
                 if kwargs:

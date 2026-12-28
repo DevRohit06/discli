@@ -137,6 +137,7 @@ from discli.interact_engine import InteractError as InteractErrorType  # noqa: E
 from discli.errors import (  # noqa: E402
     NETWORK_MESSAGE,
     TOKEN_MESSAGE,
+    SpecValidationError,
     debug_enabled,
     describe_unexpected,
     explain_discord_error,
@@ -154,6 +155,10 @@ def _run(ctx: click.Context, operation: Coroutine[Any, Any, Any]) -> Any:
         raise click.Abort()
     except InteractErrorType as exc:
         # Spec errors from `interact` are user input problems, not crashes.
+        raise click.ClickException(str(exc)) from exc
+    except SpecValidationError as exc:
+        # A bad spec value is user input, not a crash: the specific message
+        # (field, value, valid values) is what the user needs to see.
         raise click.ClickException(str(exc)) from exc
     except discord.LoginFailure as exc:
         raise click.ClickException(TOKEN_MESSAGE) from exc

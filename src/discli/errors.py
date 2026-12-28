@@ -69,6 +69,17 @@ TOKEN_MESSAGE = (
     "or pass --token."
 )
 
+
+class SpecValidationError(ValueError):
+    """A spec file carries a value discli cannot turn into an API parameter.
+
+    It is a ValueError, so callers can catch it as bad input. The CLI loop
+    (``client._run``) re-raises it as a ClickException, so the specific
+    message — which field, which value, what is valid — reaches the user
+    instead of the generic "Something went wrong" catch-all.
+    """
+
+
 _STATUS_MESSAGES: dict[int, str] = {
     400: "Discord rejected the request as invalid.",
     401: "Discord rejected the bot token. Update it with `discli config set token YOUR_TOKEN`.",
