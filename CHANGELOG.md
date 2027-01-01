@@ -6,13 +6,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions before 0.11.0 are documented in
 [GitHub Releases](https://github.com/DevRohit06/discli/releases).
 
-## [Unreleased]
+## [0.14.0] - 2027-01-02
 
-A gap-fill pass over the command tree: nine commands and flags that were
-reachable only through Discord's UI or not at all — plus fixes for three
-bugs found by running the previous release against a live server.
+Sticker, soundboard, and bot commands, many smaller gaps in the command tree
+filled, readable errors, and a round of permission fixes.
+
+### ⚠ Breaking
+
+- **`discli serve` refuses destructive actions unless started as
+  `discli --yes serve`.** This applies under every profile, including `full`, to
+  `delete`, `message_bulk_delete`, `member_timeout`, `webhook_delete`,
+  and `dashboard_delete`.
+  Without `--yes` they return an `error` response.
+- **`--profile` and `DISCLI_PROFILE` only narrow the stored profile.**
+  `discli --profile full ...` no longer lifts a restricted one. To restore full
+  access, set `active_profile` to `full` in `~/.discli/permissions.json`.
+- **The `chat` profile loses `message delete`, `message bulk-delete`, and
+  `interact dashboard delete`.**
+- **`audit clear` and `interact dashboard delete` ask for confirmation.** Scripts
+  need `discli --yes`.
+- **`config show --json` masks the token.** Scripts that read the token from it
+  must read `~/.discli/config.json` instead.
 
 ### Added
+
+- **`global_name` and `display_name`** in `member list`, `member info`,
+  `member search`, and the `serve` actions `member_list` and `member_info`
+  (#41, thanks @doggy8088).
+- **`mentions`** in `listen` and `serve` message events: the `id` and `name` of
+  every mentioned user (#1).
+- **`discli doctor` reports a `config.json` that other local users can read**
+  (macOS and Linux, #40).
 
 - **`discli sticker list | upload | delete`** — server stickers. Upload checks
   the 512 KB limit and the 2–30 character name before the request is sent.
@@ -49,7 +73,7 @@ bugs found by running the previous release against a live server.
 - **`discli message forward --only attachments|embed`** — forwards only the chosen
   attachments (`--attachment-id`) or embeds (`--embed-index`) as a snapshot.
 
-- **`discli channel move <channel> <category>`** — move a channel into a <channel> <category>`** — move a channel into a
+- **`discli channel move <channel> <category>`** — move a channel into a
   category, or out of one with `none`. `--sync-permissions` copies the
   destination category's overwrites onto the channel; on a one-shot REST
   session discord.py's own `sync_permissions` path silently does nothing
@@ -77,12 +101,26 @@ bugs found by running the previous release against a live server.
   name, description, times, location/channel, or status; only the options
   passed are changed.
 
+### Changed
+
+- **`message get` returns embeds in the same shape as `message list`, `history`,
+  and `search`**, adding `fields`, `footer`, and `author` (#19).
+- **Locked dependencies refreshed**, including security fixes in `urllib3`, `idna`, and
+  `multidict`, and tested against `openai` 3.x and `deepgram-sdk` 7.x.
+- **Embed-only messages no longer print a dangling `: `** in plain-text output (#19).
+
 ### Fixed
+
+- **`server apply`** sets `default_message_notifications`.
+- **ElevenLabs and OpenAI text-to-speech** work with current SDKs. ElevenLabs called a
+  method the SDK removed, and OpenAI iterated a synchronous stream as an async one.
+- **Scheduled actions that need confirmation fail with a clear message** instead
+  of waiting forever for an answer.
 
 - **Errors are plain sentences, not raw codes or tracebacks.** Discord error codes map to
   messages such as "That channel does not exist" or "The bot does not have the permission for
   this action", with the rejected field for validation errors (50035). Unknown codes fall back
-  to a message based on the HTTP status.
+  to a message based on the HTTP status, followed by Discord's own text.
 - **No traceback in normal use.** A network failure prints "Could not reach Discord". Any
   unexpected error prints one line and a hint. Set `DISCLI_DEBUG=1` to see the full traceback.
 - **`--yes`, `--json`, `--token`, and `--profile` placed after the command** now say where the
@@ -112,7 +150,7 @@ bugs found by running the previous release against a live server.
 - **Security: `discli serve` ignored the permission profile.** Every stdin action ran
   without a profile check, so `chat` could delete messages and create channels through
   `serve` even though it denied them directly. Each action now maps to a command and is
-  checked; destructive actions need `serve --yes`; unmapped actions are refused under
+  checked; destructive actions need `discli --yes serve`; unmapped actions are refused under
   restricted profiles.
 - **Security: `--profile` and `DISCLI_PROFILE` could widen the stored profile**, so
   `discli --profile full ...` got past a restricted profile. A per-invocation profile can
@@ -199,7 +237,7 @@ bugs found by running the previous release against a live server.
 - **`skills/discord-moderation`** covers the bulk moderation commands and the privilege limits
   on roles and invites.
 - **`skills/discord-bot`** explains that `serve` checks every action against the permission
-  profile and requires `serve --yes` for destructive actions.
+  profile and requires `discli --yes serve` for destructive actions.
 
 
 ## [0.11.0] - 2026-08-25
