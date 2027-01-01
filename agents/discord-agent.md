@@ -103,7 +103,7 @@ passed through as literal arguments. Give either `--time HH:MM` (daily, `--tz` d
 with exit 1 when stdin is not a terminal or `--json` is given, so calling it configures
 nothing. Use `discli config set token ...` and `discli permission set ...` directly instead.
 
-`--profile` and `DISCLI_PROFILE` only narrow the stored profile: a command must be allowed by both. Commands sent to `discli serve` over stdin are checked against the profile one action at a time, and destructive actions there need `discli serve --yes`. Assigning a role that grants administration needs the `full` profile.
+`--profile` and `DISCLI_PROFILE` only narrow the stored profile: a command must be allowed by both. Commands sent to `discli serve` over stdin are checked against the profile one action at a time, and destructive actions there need `discli --yes serve`. Assigning a role that grants administration needs the `full` profile.
 
 ```bash
 discli --version                           # installed version, e.g. "discli version 0.11.0"

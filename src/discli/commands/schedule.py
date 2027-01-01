@@ -196,6 +196,9 @@ def run_action(argv: list[str]) -> tuple[bool, str]:
     if any(t in ("--yes", "-y") for t in argv):
         return False, "refused: scheduled actions cannot use --yes"
 
+    from discli.security import unattended
+
+    token = unattended.set(True)
     try:
         main.main(args=argv, standalone_mode=False)
         return True, "ok"
@@ -206,6 +209,8 @@ def run_action(argv: list[str]) -> tuple[bool, str]:
         return code == 0, f"exit code {code}"
     except Exception as exc:  # noqa: BLE001 - a failing action must not kill the scheduler
         return False, f"{type(exc).__name__}: {exc}"
+    finally:
+        unattended.reset(token)
 
 
 def _describe(entry: dict) -> str:

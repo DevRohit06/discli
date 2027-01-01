@@ -138,6 +138,13 @@ def test_server_info_emits_visibility_note(monkeypatch):
 
 
 
+@pytest.fixture(autouse=True)
+def _doctor_ignores_this_machine(monkeypatch):
+    """doctor's exit code also covers voice libraries and the real config file."""
+    monkeypatch.setattr("discli.commands.doctor._voice_extras_installed", lambda: False)
+    monkeypatch.setattr("discli.commands.doctor._check_config_permissions", lambda: None)
+
+
 def _doctor_client(perms, guild_name="Test"):
     class FakeGuild:
         name = guild_name

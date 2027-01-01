@@ -14,6 +14,7 @@ import click
 import discord
 
 from discli.errors import friendly_message
+from discli.utils import serialize_mentions
 from discord.ext import tasks
 try:
     from discord import app_commands
@@ -61,8 +62,8 @@ def make_stream_flush_loop(stream_id, streams, flush, emit, *, interval=None):
 
     @loop.before_loop
     async def _wait_first_interval() -> None:
-        # tasks.Loop runs its body before the first sleep. Keep that, so a stream that ends
-        # inside the first interval skips a spurious edit.
+        # tasks.Loop runs its body before the first sleep. Sleep here first, so a stream that
+        # ends inside the first interval never issues a spurious edit.
         await asyncio.sleep(interval)
 
     @loop.error
@@ -194,7 +195,7 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         if not invocation_allowed(path, profile):
             return f"Action '{action}' ({path}) is denied by the permission profile."
         if path in DESTRUCTIVE_COMMANDS and not ctx.obj.get("yes"):
-            return f"Action '{action}' ({path}) is destructive; start serve with --yes to allow it."
+            return f"Action '{action}' ({path}) is destructive; start the bot with `discli --yes serve` to allow it."
         return None
 
     token = resolve_token(ctx.obj.get("token"), {})
@@ -451,6 +452,7 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
             "timestamp": message.created_at.isoformat(),
             "message_id": str(message.id),
             "mentions_bot": mentions_bot,
+            "mentions": serialize_mentions(message),
             "is_dm": is_dm,
             "attachments": [{"filename": a.filename, "url": a.url, "size": a.size} for a in message.attachments],
             "reply_to": str(message.reference.message_id) if message.reference else None,
@@ -1398,6 +1400,8 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
             members.append({
                 "id": str(m.id),
                 "name": str(m),
+                "global_name": m.global_name,
+                "display_name": m.display_name,
                 "nick": m.nick,
                 "bot": m.bot,
             })
@@ -1418,6 +1422,8 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
             "ok": True,
             "id": str(member.id),
             "name": str(member),
+            "global_name": member.global_name,
+            "display_name": member.display_name,
             "nick": member.nick,
             "bot": member.bot,
             "roles": [

@@ -72,7 +72,7 @@ def listen_cmd(ctx, server, channel, events, ignore_bots):
         mentions_bot = client.user in message.mentions if client.user else False
         attachments = [{"filename": a.filename, "url": a.url} for a in message.attachments]
         # Forwarded text and files live in the snapshot; without this listeners see empty content.
-        from discli.utils import fetch_forwarded_copy
+        from discli.utils import fetch_forwarded_copy, serialize_mentions
 
         forwarded = await fetch_forwarded_copy(client, message.channel.id, message)
         if forwarded is not None:
@@ -89,6 +89,7 @@ def listen_cmd(ctx, server, channel, events, ignore_bots):
             "timestamp": message.created_at.isoformat(),
             "message_id": str(message.id),
             "mentions_bot": mentions_bot,
+            "mentions": serialize_mentions(message),
             "attachments": attachments,
             "reply_to": str(message.reference.message_id) if message.reference else None,
             "forwarded": forwarded,

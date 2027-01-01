@@ -211,6 +211,7 @@ def wizard(monkeypatch):
     monkeypatch.setattr("discli.security.set_active_profile", lambda name: saved.update(profile=name))
     # Pin the voice step so WIZARD_INPUT does not depend on the installed extras.
     monkeypatch.setattr("discli.commands.doctor._voice_extras_installed", lambda: False)
+    monkeypatch.setattr("discli.commands.doctor._check_config_permissions", lambda: None)
     monkeypatch.setattr(
         "discli.client.run_rest_action",
         _login_returns({"id": 42, "name": "testbot", "guilds": ["Guild A"]}),
@@ -279,7 +280,8 @@ def test_choosing_a_restricted_profile_names_the_way_back_in(wizard):
     of the choice is the only place that warning is useful."""
     result = CliRunner().invoke(main, ["setup"], input=WIZARD_INPUT)
 
-    assert "--profile full setup" in result.output
+    assert "--profile full" not in result.output  # it cannot widen the stored profile
+    assert "permissions.json" in result.output
 
 
 
@@ -480,7 +482,7 @@ def test_setup_reuses_discord_token_when_confirmed(wizard, monkeypatch):
     )
 
     assert result.exit_code == 0
-    assert "1. Bot token" in result.output
+    assert wizard["token"] == "discord-token"
     assert "still takes precedence" not in result.output
 
 

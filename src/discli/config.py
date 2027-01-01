@@ -1,6 +1,5 @@
 import json
 import os
-import sys
 from pathlib import Path
 
 import click
@@ -9,8 +8,7 @@ DEFAULT_CONFIG_PATH = Path.home() / ".discli" / "config.json"
 
 
 def _warn(message: str) -> None:
-    sys.stderr.write(f"Warning: {message}\n")
-    sys.stderr.flush()
+    click.echo(f"Warning: {message}", err=True)
 
 
 def _corrupt_config_message(path: Path, exc: json.JSONDecodeError) -> str:
@@ -23,9 +21,8 @@ def _corrupt_config_message(path: Path, exc: json.JSONDecodeError) -> str:
 def load_config(path: Path = DEFAULT_CONFIG_PATH) -> dict:
     """Read the config file. A damaged file is ignored with a warning.
 
-    Failing here would block every command, including `config set token`,
-    which is the command that repairs the file. Environment variables and
-    --token still work while the file is broken.
+    Failing here would block every command, even though environment variables
+    and --token still work while the file is broken.
     """
     if not path.exists():
         return {}
@@ -41,6 +38,14 @@ def load_config(path: Path = DEFAULT_CONFIG_PATH) -> dict:
         _warn(f"{path} must contain a JSON object. Ignoring it for this run.")
         return {}
     return data
+
+
+def fallback_token(config: dict) -> str | None:
+    """Token to use when neither --token nor DISCORD_BOT_TOKEN is set.
+
+    The stored token wins over DISCORD_TOKEN, a generic name other tools also set.
+    """
+    return config.get("token") or os.environ.get("DISCORD_TOKEN") or None
 
 
 def save_config(data: dict, path: Path = DEFAULT_CONFIG_PATH) -> None:

@@ -304,7 +304,7 @@ def _forward_client(http):
 
 def test_message_forward_posts_reference_with_guild_id(monkeypatch):
     http = _RawHttp(
-        channels={10: {"id": "10", "guild_id": "123", "type": 0}},
+        channels={10: {"id": "10", "guild_id": "123", "type": 0}, 20: {"id": "20", "guild_id": "999", "type": 0}},
         messages={(10, 555): {"id": "555", "type": 0, "attachments": [], "embeds": []}},
         response={"id": "777"},
     )
@@ -316,6 +316,8 @@ def test_message_forward_posts_reference_with_guild_id(monkeypatch):
         "type": 1, "message_id": "555", "channel_id": "10", "guild_id": "123",
     }
     assert '"id": "777"' in result.output
+    # The link must point at the new message in the destination, not at the source channel.
+    assert "https://discord.com/channels/999/20/777" in result.output
 
 
 def test_message_forward_refuses_unforwardable(monkeypatch):
@@ -445,6 +447,8 @@ def test_member_info_shows_guild_tag(monkeypatch):
     class _Member:
         id = 42
         nick = None
+        global_name = None
+        display_name = "alice"
         bot = False
         roles = []
         joined_at = None

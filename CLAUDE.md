@@ -36,13 +36,14 @@ There is no pytest config, and `asyncio_mode` is unset, so async tests need expl
 
 ## Environment Variables
 
-- `DISCORD_BOT_TOKEN` — bot token (Click `envvar`, also read by `client.py`)
+- `DISCORD_BOT_TOKEN` — bot token (Click `envvar`)
+- `DISCORD_TOKEN` — generic fallback token. Resolution order: `--token`, `DISCORD_BOT_TOKEN`, `config.json`, `DISCORD_TOKEN`. The stored token beats `DISCORD_TOKEN` because other tools also set that name. The last two steps live in `config.fallback_token()` only
 - `DISCLI_TTS` / `DISCLI_STT` / `DISCLI_TTS_VOICE` — provider selection
 - `DISCLI_DEEPGRAM_MODEL` (default `nova-3`), `DISCLI_DEEPGRAM_LANGUAGE` (default `multi`)
 - `ELEVENLABS_API_KEY`, `DEEPGRAM_API_KEY`, `OPENAI_API_KEY` — provider credentials
 - `DISCLI_DEBUG=1` — restores the Python traceback for unexpected errors (see `errors.py`)
 
-Note: `examples/meeting_transcriber.py` reads `DISCORD_TOKEN`, not `DISCORD_BOT_TOKEN`.
+Note: `examples/meeting_transcriber.py` reads only `DISCORD_TOKEN`, so it ignores `DISCORD_BOT_TOKEN` and `config.json`.
 
 ## Gotchas
 
@@ -68,8 +69,10 @@ Note: `examples/meeting_transcriber.py` reads `DISCORD_TOKEN`, not `DISCORD_BOT_
 - `fetch_channels()` does not populate the guild's channel cache either, so `channel.category` is always None on a REST client. `server_spec._channel_spec()` resolves the parent from `category_id` against the fetched list instead.
 - `cli.py` reconfigures stdout/stderr to UTF-8 at startup. Windows consoles and redirected pipes default to a legacy code page, and emoji in Discord channel names would otherwise raise `UnicodeEncodeError`.
 - Profile patterns match by **prefix**, so a bare group name in an `allowed` list grants every command that group will ever have. `chat` listed `"config"` and `"server"`, which is how it came to allow `config set` (overwriting the stored token) and `server apply`. Spell out subcommands unless blanket access is intended; `test_no_profile_grants_a_whole_group_by_bare_prefix` enforces it against the live tree.
-- Discord and network failures are turned into plain sentences in `errors.py`, never a raw code or traceback. Add a new Discord code to `DISCORD_ERROR_MESSAGES` with a test in `tests/test_friendly_errors.py`. Unknown codes fall back to the HTTP status text. Unexpected exceptions print one line unless `DISCLI_DEBUG=1` is set.
+- Discord and network failures are turned into plain sentences in `errors.py`, never a raw code or traceback. Add a new Discord code to `DISCORD_ERROR_MESSAGES` with a test in `tests/test_friendly_errors.py`. Unmapped codes get the HTTP status text plus Discord's own message. Unexpected exceptions print one line unless `DISCLI_DEBUG=1` is set.
 - `load_config()` ignores a corrupt `config.json` with a warning. `save_config()` refuses to overwrite it, so `config set` cannot erase a hand-edited file.
+- `--profile` / `DISCLI_PROFILE` can only narrow the stored profile (`invocation_allowed()`). `serve` checks every stdin action through `SERVE_ACTION_COMMANDS`, so a new action must be added there, and destructive ones need `discli --yes serve`.
+- `schedule run` sets `security.unattended`, which makes `confirm_destructive()` refuse instead of prompting. A prompt in the worker thread would wait on stdin forever.
 - `confirm_destructive()` calls `enforce_profile()` before prompting. Otherwise a forbidden command asks "are you sure?" and only refuses after you say yes.
 
 ## Architecture

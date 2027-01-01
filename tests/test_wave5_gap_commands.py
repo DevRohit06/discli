@@ -380,6 +380,8 @@ class _FakeMember:
         self.name = name
         self._roles = list(role_ids)
         self.nick = nick
+        self.global_name = None
+        self.display_name = nick or name
         self.bot = bot
 
     def __str__(self):

@@ -42,16 +42,17 @@ class ElevenLabsTTS:
     async def synthesize(
         self, text: str, *, voice: str = "default", speed: float = 1.0
     ) -> AsyncIterator[bytes]:
-        stream = await self._client.text_to_speech.convert_as_stream(
+        # stream() is an async generator: iterate it, do not await it.
+        async for chunk in self._client.text_to_speech.stream(
             text=text,
             voice_id=voice,
             output_format="pcm_24000",
-        )
-        async for chunk in stream:
+        ):
             yield chunk
 
     async def close(self) -> None:
-        await self._client.close()
+        # The SDK client has no close(); its HTTP connections are released with it.
+        pass
 
 
 class OpenAITTS:
@@ -76,7 +77,8 @@ class OpenAITTS:
             response_format="pcm",
             speed=speed,
         )
-        async for chunk in response.iter_bytes():
+        # iter_bytes() is the synchronous variant, even on the async client.
+        async for chunk in await response.aiter_bytes():
             yield chunk
 
     async def close(self) -> None:

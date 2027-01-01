@@ -67,9 +67,9 @@ Use for: moderation bots that need kick/ban/role management. Consider pairing wi
 
 ## Setting Permission Profiles
 
-There are three ways to set the active profile, in order of precedence:
+There are three ways to set a profile. The persistent one is the upper limit: the flag and the variable can only narrow it, and the flag replaces the variable when both are set.
 
-### 1. Per-invocation flag (highest priority)
+### 1. Per-invocation flag
 
 ```bash
 discli --profile chat message send "#general" "Hello"

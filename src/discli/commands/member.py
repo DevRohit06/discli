@@ -58,6 +58,8 @@ def member_list(ctx, server, limit, show_roles):
                 entry = {
                     "id": str(m.id),
                     "name": str(m),
+                    "global_name": m.global_name,
+                    "display_name": m.display_name,
                     "nick": m.nick,
                     "bot": m.bot,
                 }
@@ -111,6 +113,8 @@ def member_info(ctx, server, member):
             data = {
                 "id": str(m.id),
                 "name": str(m),
+                "global_name": m.global_name,
+                "display_name": m.display_name,
                 "nick": m.nick,
                 "bot": m.bot,
                 "roles": [r.name for r in m.roles if r.name != "@everyone"],
@@ -325,7 +329,8 @@ def member_search(ctx, server, query, limit):
                 results.append({
                     "id": user.get("id"),
                     "name": user.get("username"),
-                    "display_name": user.get("global_name"),
+                    "global_name": user.get("global_name"),
+                    "display_name": entry.get("nick") or user.get("global_name") or user.get("username"),
                     "nick": entry.get("nick"),
                     "bot": bool(user.get("bot", False)),
                 })
