@@ -145,7 +145,7 @@ Output:
 Permission profile set to: readonly (Read-only: list, info, get, search, listen)
 ```
 
-The setting is persisted to `~/.discli/permissions.json`.
+The setting is persisted to `~/.discli/permissions.json`. Restricted profiles cannot run `permission set`, so to restore full access, edit that file and set `active_profile` to `full`.
 
 ---
 
@@ -157,9 +157,9 @@ discli permission profiles
 
 ---
 
-## Overriding Per-Invocation
+## Narrowing Per-Invocation
 
-Use the `--profile` global option to override the active profile for a single command without changing the persisted setting:
+Use the `--profile` global option to restrict a single command further without changing the persisted setting. A command must be allowed by both profiles, so `--profile full` does not lift a restricted one:
 
 ```
 discli --profile readonly message list general
@@ -196,7 +196,7 @@ Custom profiles follow the same matching rules as built-in profiles. Set `active
 
 ## How Permission Checking Works
 
-When a command is executed, discli resolves the active profile (from `--profile` flag, `DISCLI_PROFILE` env var, or `~/.discli/permissions.json`) and evaluates it as follows:
+When a command is executed, discli evaluates the persisted profile from `~/.discli/permissions.json` and, if one is given, the `--profile` / `DISCLI_PROFILE` profile. Both must allow the command. Each is evaluated as follows:
 
 1. **Check denied list first.** If any denied pattern matches the command, the command is blocked -- unless the allowed list also matches (see step 2 for the `"*"` denied case).
 

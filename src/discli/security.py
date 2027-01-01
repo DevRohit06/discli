@@ -1,5 +1,6 @@
 """Security features for discli."""
 
+import contextvars
 import json
 import time
 from datetime import datetime, timezone
@@ -217,6 +218,10 @@ def privileged_grants(perms) -> list[str]:
     return [name for name in PRIVILEGED_PERMISSIONS if getattr(perms, name, False)]
 
 
+# Set while `schedule run` fires an action. Nobody is there to answer a prompt.
+unattended: contextvars.ContextVar[bool] = contextvars.ContextVar("discli_unattended", default=False)
+
+
 def confirm_destructive(command_path: str, details: str = "") -> None:
     """Prompt for confirmation on destructive commands unless --yes is set."""
     if command_path not in DESTRUCTIVE_COMMANDS:
@@ -229,6 +234,11 @@ def confirm_destructive(command_path: str, details: str = "") -> None:
     from discli.client import enforce_profile
 
     enforce_profile(ctx)
+
+    if unattended.get():
+        raise click.ClickException(
+            f"'{command_path}' needs confirmation, so it cannot run from a schedule. Run it by hand."
+        )
 
     # Log the attempt before anything runs, so every destructive command leaves a trace.
     audit_log(command_path, {"details": details}, result="confirmed" if ctx.obj.get("yes") else "pending-confirmation")

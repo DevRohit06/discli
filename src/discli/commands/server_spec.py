@@ -62,6 +62,10 @@ GUILD_ENUM_FIELDS: dict[str, type[enum.Enum]] = {
 }
 
 
+# Guild.edit() keywords that differ from the spec field name (the spec uses Discord's API name).
+GUILD_EDIT_KWARGS = {"default_message_notifications": "default_notifications"}
+
+
 def _enum_map(enum_cls: type[enum.Enum]) -> dict[str, enum.Enum]:
     """Members keyed by lower-cased name — the only casing-stable match key."""
     return {member.name.lower(): member for member in enum_cls}
@@ -490,15 +494,16 @@ def server_apply(ctx, server, spec_file, dry_run, prune, reason):
             for change in [c for c in actionable if c.kind == "server"]:
                 kwargs = {}
                 for field_name, (_current, desired) in change.fields.items():
+                    kwarg = GUILD_EDIT_KWARGS.get(field_name, field_name)
                     if field_name in GUILD_ENUM_FIELDS:
-                        kwargs[field_name] = normalize_enum_value(
+                        kwargs[kwarg] = normalize_enum_value(
                             field_name, desired, GUILD_ENUM_FIELDS[field_name]
                         )
                     else:
-                        kwargs[field_name] = desired
+                        kwargs[kwarg] = desired
                 if kwargs:
                     await guild.edit(reason=reason, **kwargs)
-                    applied.append(f"server {', '.join(sorted(kwargs))}")
+                    applied.append(f"server {', '.join(sorted(change.fields))}")
 
             # Roles first: channel overwrites reference them by name.
             for change in [c for c in actionable if c.kind == "role"]:

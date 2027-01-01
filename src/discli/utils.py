@@ -280,6 +280,11 @@ async def resolve_role(guild: discord.Guild, identifier: str) -> discord.Role:
     return _unique_match(matches, "Role", identifier)
 
 
+def serialize_mentions(message) -> list[dict]:
+    """Users mentioned in a message, so consumers can turn names into IDs."""
+    return [{"id": str(u.id), "name": str(u)} for u in message.mentions]
+
+
 async def fetch_raw_channel(client, channel_id: int) -> dict:
     """Return a channel's raw API payload.
 
@@ -330,11 +335,19 @@ def snapshot_from_raw(raw: dict) -> dict | None:
 async def fetch_forwarded_copy(client, channel_id: int, message) -> dict | None:
     """Return the forwarded copy of a discord.py message, or None if it is not a forward.
 
-    discord.py 2.7 does not expose message snapshots, so the raw payload is read
-    for forwards only (HAS_SNAPSHOT is set), keeping ordinary messages at no extra cost.
+    discord.py parses the copy into ``message_snapshots``, so this normally costs no
+    request. The raw payload is only read when that list is missing or empty.
     """
     if not (message.flags.value & HAS_SNAPSHOT_FLAG):
         return None
+    snapshots = getattr(message, "message_snapshots", None)
+    if snapshots:
+        copied = snapshots[0]
+        return {
+            "content": copied.content,
+            "attachments": [{"id": str(a.id), "filename": a.filename, "url": a.url} for a in copied.attachments],
+            "embeds": [{"title": e.title, "description": e.description} for e in copied.embeds],
+        }
     return snapshot_from_raw(await fetch_raw_message(client, channel_id, message.id))
 
 

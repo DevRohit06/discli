@@ -16,6 +16,7 @@ from __future__ import annotations
 import json as json_mod
 import os
 import shutil
+import stat
 import sys
 from dataclasses import dataclass, field
 from importlib.metadata import PackageNotFoundError, version
@@ -23,7 +24,7 @@ from pathlib import Path
 
 import click
 
-from discli.config import load_config
+from discli.config import DEFAULT_CONFIG_PATH, fallback_token, load_config
 
 
 @dataclass
@@ -76,8 +77,35 @@ def _check_python() -> Check:
     )
 
 
+def _configured_token() -> str | None:
+    return os.environ.get("DISCORD_BOT_TOKEN") or fallback_token(load_config())
+
+
+def _check_config_permissions(path: Path = DEFAULT_CONFIG_PATH) -> Check | None:
+    """Report a config file other local users can read.
+
+    save_config() tightens the mode, but only when it runs, so a file written by
+    an older release stays loose until someone looks. None when there is nothing
+    to check: no file, or Windows, where POSIX modes do not apply.
+    """
+    if os.name == "nt":
+        return None
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+    except OSError:
+        return None
+    if mode & 0o077:
+        return Check(
+            "config permissions",
+            False,
+            f"{path} is mode {mode:04o}, so other local users may read the bot token",
+            hint=f"run `chmod 600 {path}`",
+        )
+    return Check("config permissions", True, f"mode {mode:04o}")
+
+
 def _check_token() -> Check:
-    token = os.environ.get("DISCORD_BOT_TOKEN") or load_config().get("token") or os.environ.get("DISCORD_TOKEN")
+    token = _configured_token()
     if token:
         return Check("bot token", True, "configured")
     return Check(
@@ -314,7 +342,7 @@ def _permission_checks(server: str) -> list[Check]:
     from discli.client import run_rest_action
     from discli.utils import resolve_guild
 
-    token = os.environ.get("DISCORD_BOT_TOKEN") or load_config().get("token") or os.environ.get("DISCORD_TOKEN")
+    token = _configured_token()
     if not token:
         return [
             Check(
@@ -387,10 +415,11 @@ def _permission_checks(server: str) -> list[Check]:
 
 
 def _gather(server: str | None = None) -> list[Section]:
+    core = [_check_python(), _check_token(), _check_config_permissions(), _check_discord_py()]
     sections: list[Section] = [
         Section(
             "CORE",
-            [_check_python(), _check_token(), _check_discord_py()],
+            [c for c in core if c is not None],
         ),
         _voice_section(),
     ]

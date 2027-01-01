@@ -14,6 +14,51 @@ from discli.utils import (
 )
 
 
+def _embed_to_dict(embed) -> dict:
+    """Serialise an embed. Every message read command uses this one shape."""
+    return {
+        "title": embed.title,
+        "description": embed.description,
+        "fields": [{"name": f.name, "value": f.value, "inline": f.inline} for f in embed.fields],
+        "footer": embed.footer.text if embed.footer else None,
+        "author": embed.author.name if embed.author else None,
+    }
+
+
+def _format_embeds_plain(embeds: list[dict]) -> str:
+    """Render embed dicts on one line for plain-text output ("" if there is nothing to show)."""
+    rendered = []
+    for e in embeds:
+        parts = []
+        if e.get("author"):
+            parts.append(e["author"])
+        if e.get("title"):
+            parts.append(f"[{e['title']}]")
+        if e.get("description"):
+            parts.append(e["description"])
+        parts += [f"{f['name']}: {f['value']}" for f in e.get("fields", [])]
+        if e.get("footer"):
+            parts.append(f"({e['footer']})")
+        if parts:
+            rendered.append(" | ".join(parts))
+    return " ".join(rendered)
+
+
+def _embed_search_text(embed: dict) -> str:
+    """Text of one embed dict, for content searches."""
+    parts = [embed["title"], embed["description"], embed["author"], embed["footer"]]
+    for f in embed["fields"]:
+        parts += [f["name"], f["value"]]
+    return " ".join(p for p in parts if p)
+
+
+def _author_and_content(message: dict) -> str:
+    """"author: content", or only the author when there is no text (embed-only messages)."""
+    if not message["content"]:
+        return message["author"]
+    return f"{message['author']}: {message['content']}"
+
+
 @click.group("message")
 def message_group():
     """Send, list, edit, and delete messages."""
@@ -106,35 +151,18 @@ def message_list(ctx, channel, limit, before, after):
                     "content": msg.content,
                     "timestamp": msg.created_at.isoformat(),
                     "attachments": [{"filename": a.filename, "url": a.url, "size": a.size} for a in msg.attachments],
-                    "embeds": [{
-                        "title": e.title,
-                        "description": e.description,
-                        "fields": [{"name": f.name, "value": f.value, "inline": f.inline} for f in e.fields],
-                        "footer": e.footer.text if e.footer else None,
-                        "author": e.author.name if e.author else None,
-                    } for e in msg.embeds],
+                    "embeds": [_embed_to_dict(e) for e in msg.embeds],
                 })
             plain_lines = []
             for m in messages:
                 ts = m["timestamp"][:19].replace("T", " ")
-                line = f"[{ts}] {m['author']}: {m['content']}"
+                line = f"[{ts}] {_author_and_content(m)}"
                 if m["attachments"]:
                     att = ", ".join(a["filename"] for a in m["attachments"])
                     line += f" [{att}]"
-                for e in m["embeds"]:
-                    embed_parts = []
-                    if e.get("author"):
-                        embed_parts.append(e["author"])
-                    if e.get("title"):
-                        embed_parts.append(f"[{e['title']}]")
-                    if e.get("description"):
-                        embed_parts.append(e["description"])
-                    for f in e.get("fields", []):
-                        embed_parts.append(f"{f['name']}: {f['value']}")
-                    if e.get("footer"):
-                        embed_parts.append(f"({e['footer']})")
-                    if embed_parts:
-                        line += " " + " | ".join(embed_parts)
+                embeds_text = _format_embeds_plain(m["embeds"])
+                if embeds_text:
+                    line += f" {embeds_text}"
                 plain_lines.append(line)
             output(ctx, messages, plain_text="\n".join(plain_lines))
         return _action(client)
@@ -172,13 +200,7 @@ def message_history(ctx, channel, days, hours, limit):
                     "content": msg.content,
                     "timestamp": msg.created_at.isoformat(),
                     "attachments": [{"filename": a.filename, "url": a.url, "size": a.size} for a in msg.attachments],
-                    "embeds": [{
-                        "title": e.title,
-                        "description": e.description,
-                        "fields": [{"name": f.name, "value": f.value, "inline": f.inline} for f in e.fields],
-                        "footer": e.footer.text if e.footer else None,
-                        "author": e.author.name if e.author else None,
-                    } for e in msg.embeds],
+                    "embeds": [_embed_to_dict(e) for e in msg.embeds],
                 })
                 count += 1
                 if count % 100 == 0:
@@ -187,24 +209,13 @@ def message_history(ctx, channel, days, hours, limit):
             plain_lines = []
             for m in messages:
                 ts = m["timestamp"][:19].replace("T", " ")
-                line = f"[{ts}] {m['author']}: {m['content']}"
+                line = f"[{ts}] {_author_and_content(m)}"
                 if m["attachments"]:
                     att = ", ".join(a["filename"] for a in m["attachments"])
                     line += f" [{att}]"
-                for e in m["embeds"]:
-                    embed_parts = []
-                    if e.get("author"):
-                        embed_parts.append(e["author"])
-                    if e.get("title"):
-                        embed_parts.append(f"[{e['title']}]")
-                    if e.get("description"):
-                        embed_parts.append(e["description"])
-                    for f in e.get("fields", []):
-                        embed_parts.append(f"{f['name']}: {f['value']}")
-                    if e.get("footer"):
-                        embed_parts.append(f"({e['footer']})")
-                    if embed_parts:
-                        line += " " + " | ".join(embed_parts)
+                embeds_text = _format_embeds_plain(m["embeds"])
+                if embeds_text:
+                    line += f" {embeds_text}"
                 plain_lines.append(line)
 
             click.echo(f"Total: {len(messages)} messages", err=True)
@@ -296,6 +307,8 @@ def message_forward(ctx, source_channel, message_id, destination_channel, only, 
             src = await resolve_channel(client, source_channel)
             dest = await resolve_channel(client, destination_channel)
             src_raw = await fetch_raw_channel(client, src.id)
+            if not src_raw.get("guild_id"):
+                raise click.ClickException("Only messages from server channels can be forwarded.")
             try:
                 msg_raw = await fetch_raw_message(client, src.id, int(message_id))
             except discord.NotFound:
@@ -307,6 +320,8 @@ def message_forward(ctx, source_channel, message_id, destination_channel, only, 
                 raise click.ClickException("This message type cannot be forwarded.")
 
             if not only:
+                dest_raw = await fetch_raw_channel(client, dest.id)
+                dest_guild_id = dest_raw.get("guild_id") or "@me"
                 reference = {
                     "type": 1,
                     "message_id": str(msg_raw["id"]),
@@ -323,7 +338,8 @@ def message_forward(ctx, source_channel, message_id, destination_channel, only, 
                     "source_message_id": str(msg_raw["id"]),
                     "source_channel_id": str(src.id),
                     "destination_channel_id": str(dest.id),
-                    "jump_url": f"https://discord.com/channels/{src_raw['guild_id']}/{src.id}/{raw['id']}",
+                    # The new message lives in the destination, which may be in another server.
+                    "jump_url": f"https://discord.com/channels/{dest_guild_id}/{dest.id}/{raw['id']}",
                 }
                 output(ctx, data, plain_text=f"Forwarded message {msg_raw['id']} to {destination_channel} (new ID: {raw['id']})")
                 return
@@ -402,7 +418,7 @@ def message_get(ctx, channel, message_id):
                 "content": msg.content,
                 "timestamp": msg.created_at.isoformat(),
                 "attachments": [{"filename": a.filename, "url": a.url} for a in msg.attachments],
-                "embeds": [{"title": e.title, "description": e.description} for e in msg.embeds],
+                "embeds": [_embed_to_dict(e) for e in msg.embeds],
                 "reply_to": str(msg.reference.message_id) if msg.reference else None,
                 "jump_url": msg.jump_url,
             }
@@ -483,23 +499,8 @@ def message_search(ctx, channel, query, limit, scan, author, before, after):
             results = []
             query_lower = query.lower()
             async for msg in ch.history(**kwargs):
-                embeds = [{
-                    "title": e.title,
-                    "description": e.description,
-                    "fields": [{"name": f.name, "value": f.value, "inline": f.inline} for f in e.fields],
-                    "footer": e.footer.text if e.footer else None,
-                    "author": e.author.name if e.author else None,
-                } for e in msg.embeds]
-                embed_text = " ".join(
-                    " ".join(filter(None, [
-                        e.get("title") or "",
-                        e.get("description") or "",
-                        e.get("author") or "",
-                        e.get("footer") or "",
-                        " ".join(f"{f['name']} {f['value']}" for f in e.get("fields", [])),
-                    ]))
-                    for e in embeds
-                )
+                embeds = [_embed_to_dict(e) for e in msg.embeds]
+                embed_text = " ".join(_embed_search_text(e) for e in embeds)
                 forwarded_text = searchable_forward_text(await fetch_forwarded_copy(client, ch.id, msg))
                 searchable = (msg.content + " " + embed_text + " " + forwarded_text).lower()
                 if query_lower not in searchable:
@@ -520,24 +521,13 @@ def message_search(ctx, channel, query, limit, scan, author, before, after):
             plain_lines = []
             for m in results:
                 ts = m["timestamp"][:19].replace("T", " ")
-                line = f"[{ts}] (msg:{m['id']}) {m['author']}: {m['content']}"
+                line = f"[{ts}] (msg:{m['id']}) {_author_and_content(m)}"
                 if m["attachments"]:
                     att = ", ".join(f"{a['filename']} ({a['size']}B)" for a in m["attachments"])
                     line += f" [{att}]"
-                for e in m["embeds"]:
-                    embed_parts = []
-                    if e.get("author"):
-                        embed_parts.append(e["author"])
-                    if e.get("title"):
-                        embed_parts.append(f"[{e['title']}]")
-                    if e.get("description"):
-                        embed_parts.append(e["description"])
-                    for f in e.get("fields", []):
-                        embed_parts.append(f"{f['name']}: {f['value']}")
-                    if e.get("footer"):
-                        embed_parts.append(f"({e['footer']})")
-                    if embed_parts:
-                        line += " " + " | ".join(embed_parts)
+                embeds_text = _format_embeds_plain(m["embeds"])
+                if embeds_text:
+                    line += f" {embeds_text}"
                 plain_lines.append(line)
 
             if not results:

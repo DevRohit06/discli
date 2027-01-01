@@ -329,7 +329,8 @@ def member_search(ctx, server, query, limit):
                 results.append({
                     "id": user.get("id"),
                     "name": user.get("username"),
-                    "display_name": user.get("global_name"),
+                    "global_name": user.get("global_name"),
+                    "display_name": entry.get("nick") or user.get("global_name") or user.get("username"),
                     "nick": entry.get("nick"),
                     "bot": bool(user.get("bot", False)),
                 })

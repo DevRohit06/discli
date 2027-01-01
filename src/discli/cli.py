@@ -4,7 +4,7 @@ import sys
 import click
 
 from discli import __version__
-from discli.config import load_config
+from discli.config import fallback_token, load_config
 from discli.errors import debug_enabled, describe_unexpected
 from discli.commands.automod import automod_group
 from discli.commands.channel import channel_group
@@ -114,17 +114,14 @@ class DiscliGroup(click.Group):
 @click.option("--yes", "-y", is_flag=True, default=False, help="Skip confirmation prompts for destructive actions.")
 @click.option("--profile", envvar="DISCLI_PROFILE", default=None,
               type=click.Choice(["full", "chat", "readonly", "moderation"]),
-              help="Override permission profile for this invocation.")
+              help="Narrow the active permission profile for this invocation (it cannot grant more).")
 @click.pass_context
 def main(ctx, token, use_json, yes, profile):
     """discli — Discord CLI for AI agents."""
     _force_utf8_output()
     ctx.ensure_object(dict)
     if token is None:
-        config = load_config()
-        token = config.get("token")
-        if not token:
-            token = os.environ.get("DISCORD_TOKEN")
+        token = fallback_token(load_config())
     ctx.obj["token"] = token
     ctx.obj["use_json"] = use_json
     ctx.obj["yes"] = yes

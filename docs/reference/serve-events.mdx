@@ -65,6 +65,7 @@ Emitted when a message is sent in a visible channel. Bot messages from other bot
   "timestamp": "2024-01-15T12:30:00+00:00",
   "message_id": "333444",
   "mentions_bot": false,
+  "mentions": [{"id": "444555", "name": "bob"}],
   "is_dm": false,
   "attachments": [],
   "reply_to": null
@@ -84,6 +85,7 @@ Emitted when a message is sent in a visible channel. Bot messages from other bot
 | `timestamp` | string | ISO 8601 timestamp |
 | `message_id` | string | Message snowflake ID |
 | `mentions_bot` | boolean | Whether the message @-mentions the bot |
+| `mentions` | array | Mentioned users as `&#123;"id", "name"&#125;` objects, including the bot |
 | `is_dm` | boolean | Whether this is a direct message |
 | `attachments` | array | List of `&#123;"filename", "url", "size"&#125;` objects |
 | `reply_to` | string \| null | Message ID this is a reply to, or `null` |

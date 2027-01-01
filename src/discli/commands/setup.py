@@ -265,8 +265,9 @@ def _step_profile() -> None:
     click.echo(f"   Active profile: {chosen}")
     if chosen != "full":
         # setup needs the full profile, so choosing a restricted one also locks the user out of re-running it.
-        click.echo("   Note: `discli setup` requires the full profile, so re-run it with:")
-        click.echo("     discli --profile full setup")
+        # --profile can only narrow the stored profile, so the way back is editing the file.
+        click.echo("   Note: `discli setup` requires the full profile. To re-run it, first set")
+        click.echo('   "active_profile" to "full" in ~/.discli/permissions.json')
 
 
 # Provider -> env var its implementation reads. Keep in step with get_tts_provider() and

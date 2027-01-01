@@ -108,7 +108,10 @@ def explain_discord_error(exc: discord.HTTPException) -> str:
 
     # Validation errors name the exact field that was rejected. Keep that detail.
     detail = _one_line(getattr(exc, "text", "") or "")
-    if code == 50035 and detail and detail != "Invalid Form Body":
+    # So does any coded error without a sentence above ("Maximum number of ... reached"):
+    # the status wording alone would hide the cause.
+    unmapped = bool(code) and code not in DISCORD_ERROR_MESSAGES
+    if detail and (unmapped or (code == 50035 and detail != "Invalid Form Body")):
         message = f"{message} Details: {detail}"
     return message
 
