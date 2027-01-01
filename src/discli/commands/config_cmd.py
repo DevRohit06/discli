@@ -23,9 +23,15 @@ def config_set(key, value):
 @click.pass_context
 def config_show(ctx):
     """Show current configuration."""
+    from discli.client import enforce_profile
+    enforce_profile(click.get_current_context())
+
     import json as json_mod
 
     data = load_config()
+    # Mask the token in --json output too, as the plain view does.
+    if "token" in data and isinstance(data["token"], str) and len(data["token"]) > 8:
+        data = {**data, "token": data["token"][:8] + "..."}
     use_json = ctx.obj.get("use_json", False)
     if use_json:
         click.echo(json_mod.dumps(data, indent=2))

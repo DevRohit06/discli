@@ -11,10 +11,8 @@ def format_output(data: Any, use_json: bool = False) -> str:
     return str(data)
 
 
-# Discord announced on 2026-08-12 that from 2026-11-16 channels a bot lacks
-# VIEW_CHANNEL on are dropped from GET /guilds/{id}/channels and the Gateway
-# entirely. There is no API that reports how many were withheld, so the only
-# honest thing discli can do is say the listing is scoped.
+# From 2026-11-16 Discord drops channels a bot cannot view from the listing and the Gateway, and it
+# reports no count. discli can only say that the listing is scoped.
 CHANNEL_VISIBILITY_NOTE = (
     "channel listings only include channels this bot can view. From 2026-11-16 "
     "Discord omits channels without the View Channel permission from the API, so "
@@ -280,3 +278,72 @@ async def resolve_role(guild: discord.Guild, identifier: str) -> discord.Role:
     else:
         matches = [role for role in roles if role.name.casefold() == identifier.casefold()]
     return _unique_match(matches, "Role", identifier)
+
+
+async def fetch_raw_channel(client, channel_id: int) -> dict:
+    """Return a channel's raw API payload.
+
+    Resolved channel objects on a one-shot REST session do not reliably carry
+    guild_id (and discord.py objects expose it inconsistently), but the raw
+    payload from GET /channels/{id} always does.
+    """
+    return await client.http.get_channel(channel_id)
+
+
+async def fetch_raw_message(client, channel_id: int, message_id: int) -> dict:
+    """Return a message's raw API payload (attachments, embeds, guild-less fields)."""
+    return await client.http.get_message(channel_id, message_id)
+
+
+# Message flag HAS_SNAPSHOT (1 << 14): the message is a forward.
+HAS_SNAPSHOT_FLAG = 1 << 14
+
+# Without Message Content, a forward's copy is empty too, so an empty copy does not prove the original was.
+MESSAGE_CONTENT_HINT = (
+    "Discord returned an empty copy. Forwarded copies follow the Message Content "
+    "intent: enable it for this bot in the Developer Portal (Bot > Privileged Gateway "
+    "Intents) and in the code, unless the bot sent the original itself."
+)
+
+
+def snapshot_from_raw(raw: dict) -> dict | None:
+    """Summarise the forwarded copy of a message from its raw payload.
+
+    Discord leaves a forward's top-level `content`, `attachments`, and `embeds`
+    empty. The copy lives in `message_snapshots[0].message`, which is also where
+    `forward_only` selections show up. Returns None for ordinary messages.
+    """
+    snapshots = raw.get("message_snapshots") or []
+    if not snapshots:
+        return None
+    copied = snapshots[0].get("message", {})
+    return {
+        "content": copied.get("content", ""),
+        "attachments": [
+            {"id": str(a["id"]), "filename": a.get("filename"), "url": a.get("url")}
+            for a in copied.get("attachments", [])
+        ],
+        "embeds": [{"title": e.get("title"), "description": e.get("description")} for e in copied.get("embeds", [])],
+    }
+
+
+async def fetch_forwarded_copy(client, channel_id: int, message) -> dict | None:
+    """Return the forwarded copy of a discord.py message, or None if it is not a forward.
+
+    discord.py 2.7 does not expose message snapshots, so the raw payload is read
+    for forwards only (HAS_SNAPSHOT is set), keeping ordinary messages at no extra cost.
+    """
+    if not (message.flags.value & HAS_SNAPSHOT_FLAG):
+        return None
+    return snapshot_from_raw(await fetch_raw_message(client, channel_id, message.id))
+
+
+def searchable_forward_text(snapshot: dict | None) -> str:
+    """Text of a forwarded copy, for content searches (empty when there is no forward)."""
+    if not snapshot:
+        return ""
+    parts = [snapshot["content"]]
+    parts += [" ".join(filter(None, [e.get("title"), e.get("description")])) for e in snapshot["embeds"]]
+    parts += [a.get("filename") or "" for a in snapshot["attachments"]]
+    return " ".join(p for p in parts if p)
+

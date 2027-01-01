@@ -57,6 +57,12 @@ def webhook_create(ctx, channel, name):
             ch = await resolve_channel(client, channel)
             webhook = await ch.create_webhook(name=name)
             data = {"id": str(webhook.id), "name": webhook.name, "url": webhook.url}
+            # The URL holds the webhook token: anyone with it can post as the webhook. Keep it out of shared logs.
+            click.echo(
+                "Warning: this URL is a credential. Anyone with it can post to the channel; "
+                "keep it out of logs and shared output.",
+                err=True,
+            )
             output(ctx, data, plain_text=f"Created webhook '{webhook.name}' (URL: {webhook.url})")
         return _action(client)
     run_rest(ctx, action)
@@ -118,6 +124,55 @@ def webhook_send(ctx, channel, webhook, text, username, avatar_url, thread, embe
             }
             output(ctx, data, plain_text=f"Sent message {msg.id} via webhook '{target.name}'")
         return _action(client)
+    run_rest(ctx, action)
+
+
+@webhook_group.command("edit")
+@click.argument("channel")
+@click.argument("webhook")
+@click.option("--name", default=None, help="New webhook name.")
+@click.option(
+    "--avatar",
+    "avatar_file",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="Path to an image to set as the webhook avatar.",
+)
+@click.option("--reason", default=None, help="Audit log reason.")
+@click.pass_context
+def webhook_edit(ctx, channel, webhook, name, avatar_file, reason):
+    """Edit a webhook's name and/or avatar."""
+    if name is None and avatar_file is None:
+        raise click.ClickException("Nothing to change. Pass --name and/or --avatar; see --help.")
+    if name is not None and not name.strip():
+        raise click.ClickException("Webhook name cannot be empty.")
+
+    def action(client):
+        async def _action(client):
+            ch = await resolve_channel(client, channel)
+            target = await _resolve_webhook(ch, webhook)
+            previous_name = target.name
+
+            kwargs = {}
+            if name is not None:
+                kwargs["name"] = name
+            if avatar_file:
+                with open(avatar_file, "rb") as fh:
+                    kwargs["avatar"] = fh.read()
+            if reason:
+                kwargs["reason"] = reason
+            edited = await target.edit(**kwargs)
+
+            data = {
+                "id": str(target.id),
+                "name": edited.name if edited is not None else name,
+                "previous_name": previous_name,
+                "avatar_changed": avatar_file is not None,
+            }
+            changes = [k for k in kwargs if k != "reason"]
+            output(ctx, data, plain_text=f"Updated webhook '{data['name']}': {', '.join(changes)}")
+        return _action(client)
+
     run_rest(ctx, action)
 
 

@@ -52,6 +52,13 @@ discli message send "#announcements" "Check this out" \
   --embed-field "Service::Operational::true"
 ```
 
+```bash Send several messages at once
+discli message bulk-send "#announcements" "Release notes:" \
+  "• Fixed the crash on startup" \
+  "• Improved search relevance" \
+  --delay 0.5
+```
+
 </CodeGroup>
 
 ## Reading Messages
@@ -223,6 +230,18 @@ discli channel edit "#general" --topic "New topic" --slowmode 10
 ```
 </Tab>
 
+<Tab title="Move and voice limits">
+```bash
+# Move a channel into a category (use `none` to detach it)
+discli channel move "#general" "Text Channels"
+discli channel move "#general" "Text Channels" --sync-permissions
+discli channel move "#general" none
+
+# Cap a voice channel at 10 users (0 clears the limit)
+discli channel set-user-limit "#voice-room" 10
+```
+</Tab>
+
 <Tab title="Permissions">
 ```bash
 # Set channel permissions for a role
@@ -261,6 +280,9 @@ discli --yes channel delete "#old-channel"
 # List members in a server
 discli member list "My Server"
 discli member list "My Server" --limit 100
+
+# Include each member's roles and sort by role hierarchy
+discli member list "My Server" --roles
 
 # Get member details (roles, join date, etc.)
 discli member info "My Server" "@alice"
@@ -375,6 +397,12 @@ discli role edit "My Server" "Contributor" \
   --hoist \
   --mentionable
 
+# Move a role up the hierarchy (0 = bottom, just above @everyone)
+discli role move "My Server" "Contributor" 5
+
+# Copy one role's permissions onto another (permissions only)
+discli role sync "My Server" "Contributor" "Helper"
+
 # Delete a role (confirmation required)
 discli role delete "My Server" "OldRole"
 ```
@@ -414,6 +442,10 @@ discli webhook list "#general"
 # Create a webhook
 discli webhook create "#general" "Deploy Notifier"
 
+# Rename a webhook / change its avatar
+discli webhook edit "#general" "Deploy Notifier" --name "Release Bot"
+discli webhook edit "#general" "Deploy Notifier" --avatar ./avatar.png
+
 # Delete a webhook (requires confirmation)
 discli -y webhook delete "#general" 9876543210
 ```
@@ -424,11 +456,14 @@ discli -y webhook delete "#general" 9876543210
 # List scheduled events in a server
 discli event list "My Server"
 
-# Create a scheduled event
-discli event create "My Server" "Game Night" \
-  --start "2026-04-01T20:00:00" \
-  --end "2026-04-01T23:00:00" \
+# Create a scheduled event (start time is positional; a timestamp without
+# an offset — like these — is treated as UTC)
+discli event create "My Server" "Game Night" "2026-04-01T20:00:00" \
+  --end-time "2026-04-01T23:00:00" \
   --description "Weekly game night"
+
+# Edit an existing event — only the options you pass change
+discli event edit "My Server" 9876543210 --name "Game Night (final)" --status active
 
 # Delete a scheduled event (requires confirmation)
 discli -y event delete "My Server" 9876543210
@@ -463,8 +498,13 @@ Review what destructive actions have been taken:
 discli audit show
 discli audit show --limit 50
 
+# Search the log by text, command, or actor
+discli audit search "ban"
+discli audit search --command member --user alice --limit 10
+
 # JSON output
 discli --json audit show --limit 10
+discli --json audit search --command channel
 
 # Clear the audit log
 discli audit clear

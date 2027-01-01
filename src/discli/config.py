@@ -3,6 +3,8 @@ import os
 import sys
 from pathlib import Path
 
+import click
+
 DEFAULT_CONFIG_PATH = Path.home() / ".discli" / "config.json"
 
 
@@ -11,10 +13,34 @@ def _warn(message: str) -> None:
     sys.stderr.flush()
 
 
+def _corrupt_config_message(path: Path, exc: json.JSONDecodeError) -> str:
+    return (
+        f"{path} is not valid JSON (line {exc.lineno}, column {exc.colno}). "
+        "Fix the file or delete it, then run the command again."
+    )
+
+
 def load_config(path: Path = DEFAULT_CONFIG_PATH) -> dict:
+    """Read the config file. A damaged file is ignored with a warning.
+
+    Failing here would block every command, including `config set token`,
+    which is the command that repairs the file. Environment variables and
+    --token still work while the file is broken.
+    """
     if not path.exists():
         return {}
-    return json.loads(path.read_text())
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        if isinstance(exc, json.JSONDecodeError):
+            _warn(_corrupt_config_message(path, exc) + " Ignoring it for this run.")
+        else:
+            _warn(f"could not read {path}: {exc.strerror or exc}. Ignoring it for this run.")
+        return {}
+    if not isinstance(data, dict):
+        _warn(f"{path} must contain a JSON object. Ignoring it for this run.")
+        return {}
+    return data
 
 
 def save_config(data: dict, path: Path = DEFAULT_CONFIG_PATH) -> None:
@@ -25,7 +51,18 @@ def save_config(data: dict, path: Path = DEFAULT_CONFIG_PATH) -> None:
         except OSError as exc:
             _warn(f"could not set permissions on {path.parent}: {exc}")
 
-    existing = load_config(path)
+    if path.exists():
+        # Refuse to write over a damaged file: that would silently drop its other settings.
+        try:
+            existing = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            if isinstance(exc, json.JSONDecodeError):
+                raise click.ClickException(_corrupt_config_message(path, exc)) from exc
+            raise click.ClickException(f"Could not read {path}: {exc.strerror or exc}") from exc
+        if not isinstance(existing, dict):
+            raise click.ClickException(f"{path} must contain a JSON object. Fix or delete it first.")
+    else:
+        existing = {}
     existing.update(data)
     content = json.dumps(existing, indent=2) + "\n"
 
@@ -33,26 +70,20 @@ def save_config(data: dict, path: Path = DEFAULT_CONFIG_PATH) -> None:
         path.write_text(content, encoding="utf-8")
         return
 
-    # O_CREAT's mode argument is ignored when the file already exists, so an
-    # inherited 0644 config would survive the write. fchmod() after the
-    # O_TRUNC is what actually tightens it -- and it runs while the file is
-    # still empty, so the secret is never on disk at the looser mode.
+    # The mode argument is ignored for existing files. fchmod() after O_TRUNC tightens it while the
+    # file is still empty, so the secret never sits on disk at the looser mode.
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         os.fchmod(fd, 0o600)
     except OSError as exc:
-        # Worth continuing: a token in a loose-moded file still beats no
-        # token at all, as long as the weakened guarantee is not silent.
+        # A loose mode still beats no token: keep going, but warn.
         _warn(f"could not set permissions on {path}: {exc}")
 
     try:
         handle = os.fdopen(fd, "w", encoding="utf-8")
     except BaseException:
-        # The only window where nothing else owns the descriptor. Once
-        # fdopen() returns, the file object owns it and closing here too
-        # would be a double close -- which is not merely redundant: a
-        # concurrent thread can claim the number in between and lose its
-        # own file.
+        # Once fdopen() owns the descriptor, closing it here would double-close, and a concurrent thread
+        # could reuse the number.
         os.close(fd)
         raise
     with handle:

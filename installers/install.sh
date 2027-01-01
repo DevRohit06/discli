@@ -7,7 +7,6 @@ set -e
 echo "Installing discli..."
 echo ""
 
-# Check Python
 if ! command -v python3 &> /dev/null && ! command -v python &> /dev/null; then
     echo "Error: Python 3.10+ is required. Install it from https://python.org"
     exit 1
@@ -25,7 +24,6 @@ fi
 
 echo "Using Python $PY_VERSION"
 
-# Install from GitHub
 $PY -m pip install git+https://github.com/DevRohit06/discli.git 2>&1
 if [ $? -ne 0 ]; then
     echo "Error: pip install failed."
@@ -34,7 +32,6 @@ fi
 
 echo ""
 
-# Check PATH
 if command -v discli &> /dev/null; then
     echo "discli is ready!"
     discli --help

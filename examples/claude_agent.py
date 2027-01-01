@@ -32,8 +32,7 @@ from pathlib import Path
 # Allow running inside a Claude Code session
 os.environ.pop("CLAUDECODE", None)
 
-# Force UTF-8 stdout/stderr on Windows so emoji / non-ASCII prints don't crash
-# with UnicodeEncodeError under the default cp1252 codec.
+# Force UTF-8 on Windows: emoji would raise UnicodeEncodeError under cp1252.
 for stream in (sys.stdout, sys.stderr):
     try:
         stream.reconfigure(encoding="utf-8", errors="replace")
@@ -144,7 +143,6 @@ Rules:
 """
 
 
-# ── Component / modal block parsing ─────────────────────────────────────────
 
 COMPONENT_BLOCK_RE = re.compile(r"```component\s*\n(.*?)\n```", re.DOTALL)
 MODAL_BLOCK_RE = re.compile(r"```modal\s*\n(.*?)\n```", re.DOTALL)
@@ -185,12 +183,9 @@ def extract_blocks(text: str) -> tuple[list[dict], list[dict]]:
     return components, voice_actions
 
 
-# ── Main loop ───────────────────────────────────────────────────────────────
 
 async def run_agent():
-    # Spawn the persistent discli serve subprocess using the SAME interpreter
-    # that's running this script (sys.executable + python -m discli). This
-    # guarantees we use the dev venv's discli, not an older `discli` on PATH.
+    # Run serve with this interpreter, so it uses this venv's discli and not one on PATH.
     proc = await asyncio.create_subprocess_exec(
         sys.executable, "-m", "discli", "--json", "serve",
         stdin=asyncio.subprocess.PIPE,
@@ -288,8 +283,7 @@ async def run_agent():
             for va in voice_actions:
                 await dispatch_voice(va)
 
-        # Forward stderr from the serve subprocess so its diagnostic prints
-        # (voice pipeline, etc.) are visible alongside the agent's own logs.
+        # Forward serve's stderr (voice pipeline, etc.) next to the agent's own logs.
         async def _drain_stderr():
             while True:
                 line = await proc.stderr.readline()
@@ -316,7 +310,6 @@ async def run_agent():
                     continue
                 event = data.get("event")
 
-                # ── Ready / connection ──
                 if event == "ready":
                     print(f"Bot online as {data.get('bot_name')}")
                 elif event == "disconnected":
@@ -329,7 +322,6 @@ async def run_agent():
                     if data.get("error"):
                         print(f"  Serve error: {data['error']}")
 
-                # ── Text messages (@mention or DM) ──
                 elif event == "message":
                     if data.get("is_bot"):
                         continue
@@ -355,7 +347,6 @@ Or output a ```component block for buttons / selects / modals."""
                     await ask(prompt)
                     await serve_send("typing_stop", channel_id=channel_id)
 
-                # ── Voice: transcribed speech ──
                 elif event == "voice_speech_detected":
                     channel_id = data["channel_id"]
                     text = (data.get("text") or "").strip()
@@ -377,7 +368,6 @@ Respond by emitting a ```voice block with action "speak":
 Keep it short (1–2 sentences), conversational, and don't read punctuation aloud."""
                     await ask(prompt)
 
-                # ── Voice: join/leave/move ──
                 elif event == "voice_state":
                     action = data.get("action")
                     member = data.get("member")
@@ -388,7 +378,6 @@ Keep it short (1–2 sentences), conversational, and don't read punctuation alou
                     # Raw audio chunks — normally consumed by the STT pipeline.
                     pass
 
-                # ── Component interactions (buttons / selects / pickers) ──
                 elif event == "component_interaction":
                     cid = data.get("custom_id", "")
                     itk = data["interaction_token"]
@@ -437,7 +426,6 @@ Message ID: {message_id}
 Respond appropriately. Use discli for text or a ```component block for more UI."""
                     await ask(prompt)
 
-                # ── Modal submissions ──
                 elif event == "modal_submit":
                     itk = data["interaction_token"]
                     fields = data.get("fields", {})
@@ -462,7 +450,6 @@ Thank them and show the submission back as an embed, e.g.:
 discli message send {channel_id} "" --embed-title "Form received" --embed-color 57F287 --embed-field "Field::Value::false" ..."""
                     await ask(prompt)
 
-                # ── Slash commands (if you register any) ──
                 elif event == "slash_command":
                     itk = data["interaction_token"]
                     command = data.get("command", "")

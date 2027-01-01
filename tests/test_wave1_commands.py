@@ -47,7 +47,6 @@ def _run(monkeypatch, client, argv):
     return CliRunner().invoke(main, ["--token", "token", *argv])
 
 
-# ── message pin / unpin / pins ─────────────────────────────────────
 
 
 class _FakeMessage:
@@ -117,7 +116,6 @@ def test_message_pins_lists_pinned(monkeypatch):
     assert [p["content"] for p in data] == ["first", "second"]
 
 
-# ── member nick ────────────────────────────────────────────────────
 
 
 class _FakeMember:
@@ -205,7 +203,6 @@ def test_member_nick_requires_a_value(monkeypatch):
     assert "--clear" in result.output
 
 
-# ── server audit-log / edit ────────────────────────────────────────
 
 
 def _audit_entry():
@@ -286,8 +283,7 @@ def test_server_audit_log_accepts_action_that_is_a_substring_of_others(monkeypat
         ["server", "audit-log", "123", "--action", "ban"],
     )
 
-    # 'ban' is an exact member but also a substring of 'unban' and 'bot_add'
-    # style names; the suggestion path must not swallow the exact match.
+    # 'ban' is also a substring of 'unban' and 'bot_add'; the suggestion path must not hide the exact match.
     assert result.exit_code == 0, result.output
     assert captured["action"].name == "ban"
     assert "No audit log entries." in result.output
@@ -326,7 +322,6 @@ def test_server_edit_requires_an_option(monkeypatch):
     assert "Nothing to change" in result.output
 
 
-# ── invite ─────────────────────────────────────────────────────────
 
 
 def _fake_invite(code="abc123", **extra):
@@ -371,8 +366,7 @@ def test_invite_create_with_activity(monkeypatch):
     captured = {}
 
     class FakeVoiceChannel(discord.VoiceChannel):
-        # Bypass discord.py's __init__; the command only needs isinstance and
-        # create_invite, and VoiceChannel uses __slots__.
+        # Skip discord.py's __init__: the command needs only isinstance and create_invite (VoiceChannel uses __slots__).
         def __init__(self):
             pass
 
@@ -416,7 +410,6 @@ def test_invite_create_rejects_non_numeric_activity(monkeypatch):
     assert "numeric application ID" in result.output
 
 
-# ── emoji ──────────────────────────────────────────────────────────
 
 
 class _FakeEmoji:
@@ -492,7 +485,6 @@ def test_emoji_upload_rejects_oversized_image(monkeypatch, tmp_path):
     assert "256 KB or smaller" in result.output
 
 
-# ── webhook send ───────────────────────────────────────────────────
 
 
 def test_webhook_send_by_name(monkeypatch):
@@ -538,7 +530,6 @@ def test_webhook_send_unknown_webhook(monkeypatch):
     assert "Webhook not found" in result.output
 
 
-# ── voice move ─────────────────────────────────────────────────────
 
 
 def test_voice_move(monkeypatch):
@@ -627,3 +618,43 @@ def test_server_audit_log_normalises_dashed_action(monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert captured["action"].name == "channel_delete"
+
+
+def test_server_audit_log_survives_entry_with_unresolvable_target(monkeypatch):
+    """Some entries (e.g. member_move) have no resolvable target; discord.py raises in
+    entry.target. The crash must not kill the whole log: the entry degrades to target=None."""
+
+    class CrashyTarget:
+        @property
+        def target(self):
+            raise TypeError("int() argument must be a string, a bytes-like object or a real number, not 'NoneType'")
+
+    crashy = CrashyTarget()
+    crashy.id = 1000
+    crashy.action = SimpleNamespace(name="member_move")
+    crashy.user = "system"
+    crashy.user_id = None
+    crashy.reason = None
+    crashy.created_at = datetime(2026, 8, 25, 9, 30, tzinfo=timezone.utc)
+    crashy.changes = SimpleNamespace(before=SimpleNamespace(), after=[])
+
+    class FakeGuild:
+        name = "Test"
+
+        def audit_logs(self, **kwargs):
+            async def gen():
+                yield crashy
+                yield _audit_entry()
+
+            return gen()
+
+    result = _run(
+        monkeypatch,
+        _guild_client(FakeGuild()),
+        ["server", "audit-log", "123"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "system -> member_move" in result.output
+    # The good entry after the crashy one still renders.
+    assert "moderator#0002 -> channel_delete" in result.output

@@ -27,11 +27,9 @@ def test_save_config_restricts_permissions(tmp_path):
     config_path = config_dir / "config.json"
     save_config({"token": "secret-token"}, config_path)
 
-    # Config file should be 0600 (read/write by owner only)
     file_mode = stat.S_IMODE(config_path.stat().st_mode)
     assert file_mode == 0o600
 
-    # Config directory should be 0700 (read/write/exec by owner only)
     dir_mode = stat.S_IMODE(config_dir.stat().st_mode)
     assert dir_mode == 0o700
 
@@ -97,11 +95,7 @@ def test_save_config_warns_on_stderr_if_dir_chmod_fails(tmp_path, monkeypatch, c
     config_dir = tmp_path / ".discli"
     config_path = config_dir / "config.json"
 
-    # Patch Path.chmod, not os.chmod: save_config calls path.parent.chmod(),
-    # and on Python 3.10 pathlib routes that through a _NormalAccessor that
-    # binds os.chmod at import time, so patching the os module never
-    # intercepts it. The accessor layer is gone in 3.11+, which is why
-    # patching os.chmod appears to work everywhere except 3.10.
+    # Patch Path.chmod: on Python 3.10 pathlib binds os.chmod at import time, so patching os.chmod does not work.
     real_chmod = Path.chmod
 
     def fail_dir_chmod(self, mode, **kwargs):

@@ -40,6 +40,7 @@ There is no pytest config, and `asyncio_mode` is unset, so async tests need expl
 - `DISCLI_TTS` / `DISCLI_STT` / `DISCLI_TTS_VOICE` — provider selection
 - `DISCLI_DEEPGRAM_MODEL` (default `nova-3`), `DISCLI_DEEPGRAM_LANGUAGE` (default `multi`)
 - `ELEVENLABS_API_KEY`, `DEEPGRAM_API_KEY`, `OPENAI_API_KEY` — provider credentials
+- `DISCLI_DEBUG=1` — restores the Python traceback for unexpected errors (see `errors.py`)
 
 Note: `examples/meeting_transcriber.py` reads `DISCORD_TOKEN`, not `DISCORD_BOT_TOKEN`.
 
@@ -67,6 +68,8 @@ Note: `examples/meeting_transcriber.py` reads `DISCORD_TOKEN`, not `DISCORD_BOT_
 - `fetch_channels()` does not populate the guild's channel cache either, so `channel.category` is always None on a REST client. `server_spec._channel_spec()` resolves the parent from `category_id` against the fetched list instead.
 - `cli.py` reconfigures stdout/stderr to UTF-8 at startup. Windows consoles and redirected pipes default to a legacy code page, and emoji in Discord channel names would otherwise raise `UnicodeEncodeError`.
 - Profile patterns match by **prefix**, so a bare group name in an `allowed` list grants every command that group will ever have. `chat` listed `"config"` and `"server"`, which is how it came to allow `config set` (overwriting the stored token) and `server apply`. Spell out subcommands unless blanket access is intended; `test_no_profile_grants_a_whole_group_by_bare_prefix` enforces it against the live tree.
+- Discord and network failures are turned into plain sentences in `errors.py`, never a raw code or traceback. Add a new Discord code to `DISCORD_ERROR_MESSAGES` with a test in `tests/test_friendly_errors.py`. Unknown codes fall back to the HTTP status text. Unexpected exceptions print one line unless `DISCLI_DEBUG=1` is set.
+- `load_config()` ignores a corrupt `config.json` with a warning. `save_config()` refuses to overwrite it, so `config set` cannot erase a hand-edited file.
 - `confirm_destructive()` calls `enforce_profile()` before prompting. Otherwise a forbidden command asks "are you sure?" and only refuses after you say yes.
 
 ## Architecture
@@ -80,6 +83,7 @@ Note: `examples/meeting_transcriber.py` reads `DISCORD_TOKEN`, not `DISCORD_BOT_
 - `security.py` — Permission profiles (full/chat/readonly/moderation), audit logging to `~/.discli/audit.log` (JSONL), token-bucket rate limiter
 - `utils.py` — Output formatting plus async, cache-first resource resolvers with REST fallbacks
 - `config.py` — Token storage at `~/.discli/config.json`
+- `errors.py` — Maps Discord JSON codes, HTTP statuses, and network errors to one-line messages (`friendly_message()`). Used by `client._run` and by `serve`/`setup`
 - `voice_engine.py` — VoiceEngine with AudioPlayer, AudioListener, VAD-based speech segmentation, audio codec handling
 - `interact_engine.py` — InteractEngine for modals, workflows, and dashboards with interaction routing and state management; also the Components v2 block builders (`build_v2_block`, `build_v2_view`)
 - `tts.py` — TTS provider protocol with ElevenLabs and OpenAI implementations

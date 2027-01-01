@@ -12,12 +12,13 @@ import uuid
 
 import click
 import discord
+
+from discli.errors import friendly_message
 from discord.ext import tasks
 try:
-    from discord import app_commands  # discord.py
+    from discord import app_commands
     if not hasattr(app_commands, "CommandTree"):
-        # py-cord ships a different `app_commands` namespace without
-        # CommandTree — treat it as if discord.py app_commands isn't available.
+        # py-cord has a different app_commands namespace without CommandTree; treat it as unavailable.
         app_commands = None  # type: ignore[assignment]
 except ImportError:
     app_commands = None
@@ -60,9 +61,8 @@ def make_stream_flush_loop(stream_id, streams, flush, emit, *, interval=None):
 
     @loop.before_loop
     async def _wait_first_interval() -> None:
-        # tasks.Loop runs the body before its first sleep; the loop this
-        # replaced slept first. Preserve that so a stream that finishes inside
-        # the first interval never issues a spurious edit.
+        # tasks.Loop runs its body before the first sleep. Keep that, so a stream that ends
+        # inside the first interval skips a spurious edit.
         await asyncio.sleep(interval)
 
     @loop.error
@@ -104,8 +104,47 @@ def serialize_channels(guilds):
 
 
 DISCORD_MSG_LIMIT = 2000
-STREAM_EDIT_INTERVAL = 1.5  # Discord rate limit on edits
+STREAM_EDIT_INTERVAL = 1.5
 CODE_BLOCK_FILE_THRESHOLD = 800
+
+
+# Maps each stdin action to its CLI command for the profile check.
+# New actions must be added here, or restricted profiles refuse them.
+SERVE_ACTION_COMMANDS = {
+    "send": "message send", "reply": "message reply", "edit": "message edit",
+    "delete": "message delete", "message_list": "message list", "message_get": "message get",
+    "message_search": "message search", "message_pin": "message pin",
+    "message_unpin": "message unpin", "message_bulk_delete": "message bulk-delete",
+    "interaction_followup": "interact", "interaction_respond": "interact",
+    "interaction_edit": "interact", "modal_send": "interact modal",
+    "typing_start": "typing", "typing_stop": "typing", "presence": "bot identity set",
+    "reaction_add": "reaction add", "reaction_remove": "reaction remove",
+    "reaction_users": "reaction users",
+    "thread_create": "thread create", "thread_send": "thread send", "thread_list": "thread list",
+    "thread_archive": "thread archive", "thread_rename": "thread rename",
+    "thread_add_member": "thread add-member", "thread_remove_member": "thread remove-member",
+    "poll_send": "poll create", "poll_results": "poll results", "poll_end": "poll end",
+    "channel_list": "channel list", "channel_create": "channel create",
+    "channel_info": "channel info", "channel_edit": "channel edit",
+    "channel_set_permissions": "channel set-permissions", "forum_post": "channel forum-post",
+    "dm_send": "dm send", "member_list": "member list", "member_info": "member info",
+    "member_timeout": "member timeout", "role_list": "role list", "role_assign": "role assign",
+    "role_remove": "role remove", "role_edit": "role edit", "webhook_list": "webhook list",
+    "webhook_create": "webhook create", "webhook_delete": "webhook delete",
+    "event_list": "event list", "event_create": "event create",
+    "server_list": "server list", "server_info": "server info",
+    "voice_connect": "voice join", "voice_disconnect": "voice leave", "voice_move": "voice move",
+    "voice_speak": "voice speak", "voice_play": "voice play", "voice_stop": "voice stop",
+    "voice_pause": "voice pause", "voice_resume": "voice resume",
+    "voice_listen_start": "voice listen", "voice_listen_stop": "voice listen",
+    "voice_status": "voice status", "voice_where": "voice where", "voice_members": "voice members",
+    "voice_set_config": "voice",
+    "workflow_start": "interact workflow start", "workflow_cancel": "interact workflow",
+    "dashboard_create": "interact dashboard create", "dashboard_update": "interact dashboard create",
+    "dashboard_delete": "interact dashboard delete",
+    # Streamed replies create and then edit a message.
+    "stream_start": "message send", "stream_chunk": "message edit", "stream_end": "message edit",
+}
 
 
 @click.command("serve")
@@ -130,24 +169,43 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         gateway_features_for_events,
         resolve_token,
     )
-    from discli.security import is_command_allowed
+    from discli.security import (
+        DESTRUCTIVE_COMMANDS,
+        invocation_allowed,
+        privileged_grants,
+        profile_is_full,
+    )
 
     profile = ctx.obj.get("profile")
-    if not is_command_allowed("serve", profile_override=profile):
+    if not invocation_allowed("serve", profile):
         raise click.ClickException("Command 'serve' is denied by your permission profile.")
+
+    def _refusal(action: str) -> str | None:
+        """Why a stdin action may not run, or None.
+
+        serve used to dispatch every action without checking the profile or the
+        destructive-command rules, so `chat` could delete messages through it
+        even though it denied `message delete` and `channel create`.
+        """
+        path = SERVE_ACTION_COMMANDS.get(action)
+        if path is None:
+            # Unknown mapping: allowed only when nothing is restricted.
+            return None if profile_is_full(ctx) else f"Action '{action}' is not allowed by this permission profile."
+        if not invocation_allowed(path, profile):
+            return f"Action '{action}' ({path}) is denied by the permission profile."
+        if path in DESTRUCTIVE_COMMANDS and not ctx.obj.get("yes"):
+            return f"Action '{action}' ({path}) is destructive; start serve with --yes to allow it."
+        return None
 
     token = resolve_token(ctx.obj.get("token"), {})
     event_filter = set(events.split(",")) if events else None
 
-    # Load slash command definitions
     slash_defs = []
     if slash_commands_file:
         with open(slash_commands_file) as f:
             slash_defs = json.load(f)
 
-    # Load libopus so voice receive (discord-ext-voice-recv) can decode
-    # incoming audio. Without this, packets arrive but the decode step
-    # fails silently and AudioSink.write() never fires.
+    # Load libopus for voice receive. Without it packets arrive but decoding fails silently.
     try:
         if not discord.opus.is_loaded():
             discord.opus._load_default()
@@ -162,7 +220,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
     client = discord.Client(intents=intents)
     tree = app_commands.CommandTree(client) if app_commands is not None else None
 
-    # State
     typing_tasks: dict[str, asyncio.Task] = {}  # channel_id -> task
     streams: dict[str, dict] = {}  # stream_id -> stream state
     interactions: dict[str, discord.Interaction] = {}  # token -> interaction
@@ -191,7 +248,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
             interact_engine.set_event_handler(emit)
         return interact_engine
 
-    # ── Helpers ──────────────────────────────────────────────────────
 
     def emit(data: dict) -> None:
         """Write JSONL to stdout."""
@@ -253,7 +309,7 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
             try:
                 kwargs["color"] = discord.Color(int(str(embed_data["color"]).lstrip("#"), 16))
             except (ValueError, TypeError):
-                pass  # Skip invalid color
+                pass
         if "url" in embed_data:
             kwargs["url"] = embed_data["url"]
         embed = discord.Embed(**kwargs)
@@ -352,28 +408,23 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
                     ))
         return view
 
-    # ── Discord Events → stdout ─────────────────────────────────────
 
     @client.event
     async def on_ready():
-        # Emit ready as soon as the gateway connection is established.
-        # This follows Discord's standard: on_ready means connected,
-        # slash command sync is a separate (slow) API call.
+        # Emit ready once connected; slash command sync is slow, so it runs separately.
         emit({
             "event": "ready",
             "bot_id": str(client.user.id),
             "bot_name": str(client.user),
         })
-        # Set presence
         await _set_presence(status, activity, activity_text)
-        # Start stdin reader
         asyncio.create_task(_stdin_reader())
         # Sync slash commands (Discord API call, can take seconds)
         if slash_defs:
             try:
                 await _register_slash_commands()
             except Exception as e:
-                emit({"event": "error", "message": f"Slash command registration failed: {e}"})
+                emit({"event": "error", "message": f"Slash command registration failed: {friendly_message(e)}"})
 
     @client.event
     async def on_message(message):
@@ -556,7 +607,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         if interaction.type == discord.InteractionType.component:
             data = interaction.data
             custom_id = data.get("custom_id", "") if data else ""
-            # Route workflow/dashboard interactions to interact engine
             if custom_id.startswith(("wf:", "dash:")):
                 engine = _get_interact_engine()
                 route = engine.route_custom_id(custom_id)
@@ -568,9 +618,8 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
                     return
             itk = str(uuid.uuid4())
             interactions[itk] = interaction
-            # Don't defer here — let the agent choose: interaction_respond,
-            # interaction_edit, interaction_followup, or modal_send.
-            # Auto-defer after 2.5s if no response to avoid Discord timeout.
+            # Don't defer: the agent picks interaction_respond, interaction_edit, interaction_followup,
+            # or modal_send. Auto-defer after 2.5s to beat Discord's timeout.
             async def _auto_defer():
                 await asyncio.sleep(2.5)
                 if itk in interactions and not interaction.response.is_done():
@@ -611,13 +660,10 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
                 "interaction_token": itk,
             })
 
-    # ── Slash Commands ──────────────────────────────────────────────
 
     async def _register_slash_commands():
         if tree is None or app_commands is None:
-            # Pycord uses bot.application_command instead of CommandTree;
-            # dynamic registration is not yet ported. Slash commands are
-            # secondary to voice for the meeting-transcription use case.
+            # Dynamic registration is not ported from pycord. Slash commands are secondary to voice here.
             if slash_defs:
                 emit({
                     "event": "error",
@@ -637,8 +683,7 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
                 itk = str(uuid.uuid4())
                 interactions[itk] = interaction
                 await interaction.response.defer(thinking=True)
-                # Use interaction.permissions (resolved from Discord payload)
-                # rather than guild_permissions (requires member cache)
+                # interaction.permissions comes from the payload; guild_permissions would need the member cache.
                 perms = interaction.permissions
                 is_admin = perms.administrator
                 member_permissions = perms.value
@@ -690,10 +735,9 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
                 await tree.sync(guild=guild)
                 synced_guilds += 1
             except Exception as e:
-                emit({"event": "error", "message": f"Failed to sync commands to {guild.name}: {e}"})
+                emit({"event": "error", "message": f"Failed to sync commands to {guild.name}: {friendly_message(e)}"})
         emit({"event": "slash_commands_synced", "count": len(slash_defs), "guilds": synced_guilds})
 
-    # ── Presence ────────────────────────────────────────────────────
 
     async def _set_presence(status_str: str, activity_type: str | None, activity_text: str | None):
         status_map = {
@@ -719,7 +763,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
             activity=activity_obj,
         )
 
-    # ── Typing Management ──────────────────────────────────────────
 
     async def _typing_loop(channel_id: str):
         ch = await resolve_channel_by_id(channel_id)
@@ -734,7 +777,7 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
 
     def _start_typing(channel_id: str):
         if channel_id in typing_tasks and not typing_tasks[channel_id].done():
-            return  # already typing
+            return
         typing_tasks[channel_id] = asyncio.create_task(_typing_loop(channel_id))
 
     def _stop_typing(channel_id: str):
@@ -742,7 +785,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         if task and not task.done():
             task.cancel()
 
-    # ── Streaming Edits ────────────────────────────────────────────
 
     def _make_stream_flush_loop(stream_id: str) -> tasks.Loop:
         return make_stream_flush_loop(stream_id, streams, _stream_flush, emit)
@@ -753,11 +795,10 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
             return
         content = stream["buffer"]
         if content == stream.get("last_flushed"):
-            return  # nothing new
+            return
         msg = stream.get("message")
         if not msg:
             return
-        # Truncate to Discord limit
         display = content[:DISCORD_MSG_LIMIT] if len(content) > DISCORD_MSG_LIMIT else content
         try:
             await msg.edit(content=display or "...")
@@ -775,11 +816,9 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
 
         msg = None
         if interaction_token and interaction_token in interactions:
-            # Respond to slash command interaction
             interaction = interactions[interaction_token]
             try:
                 await interaction.followup.send("...")
-                # Get the followup message
                 msg = (await interaction.original_response()) if not interaction.response.is_done() else None
                 # For followups, we need to fetch differently
                 async for m in ch.history(limit=1):
@@ -802,7 +841,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         if not msg:
             return {"error": "Failed to start stream"}
 
-        # Stop typing for this channel
         _stop_typing(channel_id)
 
         streams[stream_id] = {
@@ -813,7 +851,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
             "done": False,
         }
 
-        # Start periodic flush loop
         flush_loop = _make_stream_flush_loop(stream_id)
         streams[stream_id]["flush_loop"] = flush_loop
         flush_loop.start()
@@ -836,14 +873,12 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
             return {"error": f"Unknown stream: {stream_id}"}
         stream["done"] = True
 
-        # Stop the periodic flush before the final edit. Setting done=True only
-        # stops the *next* tick; a flush already in flight could otherwise land
-        # after the final edit and rewrite the message with stale content.
+        # Stop the flush loop before the final edit. done=True only stops the next tick, and an
+        # in-flight flush could rewrite the message with stale content.
         flush_loop = stream.pop("flush_loop", None)
         if flush_loop is not None:
             flush_loop.cancel()
 
-        # Final flush
         msg = stream["message"]
         content = stream["buffer"]
 
@@ -853,7 +888,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
             except discord.HTTPException:
                 pass
         else:
-            # Split into multiple messages for overflow
             try:
                 await msg.edit(content=content[:DISCORD_MSG_LIMIT])
             except discord.HTTPException:
@@ -873,7 +907,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         streams.pop(stream_id, None)
         return {"ok": True, "message_id": message_id}
 
-    # ── stdin Command Dispatch ─────────────────────────────────────
 
     async def _stdin_reader():
         """Read JSONL commands from stdin and dispatch.
@@ -893,7 +926,7 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
                     q.put(raw.strip())
             except (OSError, ValueError):
                 pass
-            q.put(None)  # sentinel
+            q.put(None)
 
         t = threading.Thread(target=_read_thread, daemon=True)
         t.start()
@@ -941,7 +974,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         )
         return {"ok": True}
 
-    # ── Action Handlers ────────────────────────────────────────────
 
     async def _action_send(cmd: dict) -> dict:
         ch = await resolve_channel_by_id(cmd["channel_id"])
@@ -1018,7 +1050,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         interaction = interactions.get(itk)
         if not interaction:
             return {"error": f"Unknown interaction: {itk}"}
-        # Ensure deferred first
         if not interaction.response.is_done():
             await interaction.response.defer()
         kwargs = {}
@@ -1038,7 +1069,7 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
                 result["message_id"] = str(msg.id)
             return result
         except discord.HTTPException as e:
-            return {"error": f"Followup failed: {e}"}
+            return {"error": f"Followup failed: {friendly_message(e)}"}
         finally:
             if not cmd.get("keep_token"):
                 interactions.pop(itk, None)
@@ -1065,7 +1096,7 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
             await interaction.response.send_message(**kwargs)
             return {"ok": True}
         except discord.HTTPException as e:
-            return {"error": f"Respond failed: {e}"}
+            return {"error": f"Respond failed: {friendly_message(e)}"}
         finally:
             if not cmd.get("keep_token"):
                 interactions.pop(itk, None)
@@ -1076,7 +1107,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         interaction = interactions.get(itk)
         if not interaction:
             return {"error": f"Unknown interaction: {itk}"}
-        # Ensure deferred first
         if not interaction.response.is_done():
             await interaction.response.defer()
         kwargs = {}
@@ -1090,7 +1120,7 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
             await interaction.edit_original_response(**kwargs)
             return {"ok": True}
         except discord.HTTPException as e:
-            return {"error": f"Edit failed: {e}"}
+            return {"error": f"Edit failed: {friendly_message(e)}"}
         finally:
             if not cmd.get("keep_token"):
                 interactions.pop(itk, None)
@@ -1118,7 +1148,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
                 type=discord.ChannelType.public_thread,
             )
 
-        # Optionally send an initial message in the thread
         if content:
             await thread.send(content)
 
@@ -1181,7 +1210,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         msg = await ch.send(**kwargs)
         return {"ok": True, "message_id": str(msg.id)}
 
-    # ── Message Queries ────────────────────────────────────────────
 
     async def _action_message_list(cmd: dict) -> dict:
         ch = await resolve_channel_by_id(cmd.get("channel_id"))
@@ -1266,7 +1294,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         await msg.unpin()
         return {"ok": True}
 
-    # ── Channel & Server Management ────────────────────────────────
 
     async def _action_channel_list(cmd: dict) -> dict:
         guild_id = cmd.get("guild_id")
@@ -1337,7 +1364,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
             "created_at": guild.created_at.isoformat(),
         }
 
-    # ── DM ─────────────────────────────────────────────────────────
 
     async def _action_dm_send(cmd: dict) -> dict:
         user_id = cmd.get("user_id")
@@ -1358,7 +1384,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
             "recipient": str(user),
         }
 
-    # ── Members & Roles ────────────────────────────────────────────
 
     async def _action_member_list(cmd: dict) -> dict:
         guild_id = cmd.get("guild_id")
@@ -1415,9 +1440,8 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         roles = []
         fetched_roles = await guild.fetch_roles()
         member_counts = None
-        # Member counts are opt-in: guild.fetch_members(limit=None) iterates the
-        # entire member list, which is slow and rate-limit-prone on large servers
-        # and requires the privileged Server Members intent. Skip it by default.
+        # Member counts are opt-in: fetching every member is slow, rate-limited, and needs the
+        # Server Members intent.
         if cmd.get("with_member_counts"):
             try:
                 member_counts = {role.id: 0 for role in fetched_roles}
@@ -1426,8 +1450,7 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
                         if member_role.id in member_counts:
                             member_counts[member_role.id] += 1
             except discord.Forbidden:
-                # Reset to None so counts are reported as unavailable rather than
-                # silently as 0 for every role (the dict was already initialised).
+                # None means "unavailable", not 0, when counts were not fetched.
                 member_counts = None
         for r in fetched_roles:
             if r.name == "@everyone":
@@ -1455,6 +1478,10 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         role = await resolve_role_by_id(guild, role_id)
         if not role:
             return {"error": f"Role not found: {role_id}"}
+        # Under a restricted profile, handing out a privileged role is a privilege escalation.
+        risky = privileged_grants(role.permissions)
+        if risky and not profile_is_full(ctx):
+            return {"error": f"Role '{role.name}' grants {', '.join(risky)}; a restricted profile cannot assign it."}
         await member.add_roles(role)
         return {"ok": True, "member": str(member), "role": role.name}
 
@@ -1476,7 +1503,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         await member.remove_roles(role)
         return {"ok": True, "member": str(member), "role": role.name}
 
-    # ── Thread Queries ─────────────────────────────────────────────
 
     async def _action_thread_list(cmd: dict) -> dict:
         ch = await resolve_channel_by_id(cmd.get("channel_id"))
@@ -1493,7 +1519,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
             })
         return {"ok": True, "threads": threads}
 
-    # ── New Action Handlers ───────────────────────────────────────
 
     async def _action_message_bulk_delete(cmd: dict) -> dict:
         ch = await resolve_channel_by_id(cmd.get("channel_id"))
@@ -1789,7 +1814,16 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         ]}
 
     async def _action_event_create(cmd: dict) -> dict:
-        from datetime import datetime
+        from datetime import datetime, timezone
+
+        def _aware(value):
+            """Parse an ISO timestamp; a bare one is UTC (discord.py refuses
+            naive datetimes -- same rule as `discli event create`)."""
+            parsed = datetime.fromisoformat(value)
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed
+
         guild_id = cmd.get("guild_id")
         if not guild_id:
             return {"error": "Missing 'guild_id'"}
@@ -1801,14 +1835,19 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         if not name or not start_time:
             return {"error": "Missing 'name' or 'start_time'"}
         try:
-            kwargs = {"name": name, "start_time": datetime.fromisoformat(start_time)}
+            # privacy_level is required (50035 without it); guild_only is the only level discord.py offers.
+            kwargs = {
+                "name": name,
+                "start_time": _aware(start_time),
+                "privacy_level": discord.PrivacyLevel.guild_only,
+            }
         except ValueError:
             return {"error": f"Invalid start_time format: {start_time}"}
         if "description" in cmd:
             kwargs["description"] = cmd["description"]
         if "end_time" in cmd:
             try:
-                kwargs["end_time"] = datetime.fromisoformat(cmd["end_time"])
+                kwargs["end_time"] = _aware(cmd["end_time"])
             except ValueError:
                 return {"error": f"Invalid end_time format: {cmd['end_time']}"}
         if "location" in cmd:
@@ -1823,7 +1862,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         event = await guild.create_scheduled_event(**kwargs)
         return {"ok": True, "event_id": str(event.id), "name": event.name}
 
-    # ── Voice Actions ──────────────────────────────────────────────
 
     def _resolve_voice_guild_id(cmd: dict) -> str | int | None:
         """Return a guild_id for voice actions.
@@ -1877,12 +1915,11 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         guild_id = _resolve_voice_guild_id(cmd)
         if guild_id is None:
             return {"error": "Provide 'channel_id' or 'guild_id'"}
-        # Per-call override: ``tts`` in the command swaps the provider for
-        # this (and subsequent) speak calls. Matches the documented schema.
+        # Per-call override: `tts` in the command swaps the provider for this and later speak calls.
         tts = cmd.get("tts")
         if tts and engine.config.get("tts_provider") != tts:
             engine.update_config({"tts_provider": tts})
-            engine._tts = None  # force re-instantiation
+            engine._tts = None
         await engine.speak(
             guild_id,
             cmd.get("text", ""),
@@ -1931,7 +1968,7 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         stt = cmd.get("stt")
         if stt and engine.config.get("stt_provider") != stt:
             engine.update_config({"stt_provider": stt})
-            engine._stt = None  # force re-instantiation
+            engine._stt = None
         await engine.listen_start(guild_id)
         return {"ok": True}
 
@@ -1963,7 +2000,8 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         for guild in guilds:
             if guild is None:
                 continue
-            vs = guild.voice_states.get(uid)
+            # discord.py 2.x removed Guild.voice_states; the cache is guild._voice_states (see `discli voice where`).
+            vs = guild._voice_states.get(uid)
             if vs is None:
                 continue
             member = guild.get_member(uid)
@@ -2013,9 +2051,7 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
 
     async def _action_voice_set_config(cmd: dict) -> dict:
         engine = _get_voice_engine()
-        # Accept both {"config": {...}} (legacy) and flat top-level keys
-        # (tts/stt/vad_enabled/voice/speed/...), which is what the agent docs
-        # and every example bot send.
+        # Accept the legacy {"config": {...}} and flat keys (tts, stt, speed, ...), as the docs and examples send.
         updates = dict(cmd.get("config") or {})
         flat_keys = {
             "tts": "tts_provider",
@@ -2031,7 +2067,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         engine.update_config(updates)
         return {"ok": True, "config": engine.config}
 
-    # ── Interactive Actions ────────────────────────────────────────
 
     async def _action_workflow_start(cmd: dict) -> dict:
         engine = _get_interact_engine()
@@ -2107,10 +2142,8 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         await engine.dashboard_delete(cmd.get("dashboard_id"), ch)
         return {"ok": True}
 
-    # ── Action Dispatch ────────────────────────────────────────────
 
     _actions: dict[str, callable] = {
-        # Messaging
         "send": _action_send,
         "reply": _action_reply,
         "edit": _action_edit,
@@ -2121,24 +2154,19 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         "message_pin": _action_message_pin,
         "message_unpin": _action_message_unpin,
         "message_bulk_delete": _action_message_bulk_delete,
-        # Streaming
         "stream_start": _handle_stream_start,
         "stream_chunk": _handle_stream_chunk,
         "stream_end": _handle_stream_end,
-        # Interactions
         "interaction_followup": _action_interaction_followup,
         "interaction_respond": _action_interaction_respond,
         "interaction_edit": _action_interaction_edit,
         "modal_send": _action_modal_send,
-        # Typing & presence
         "typing_start": _action_typing_start,
         "typing_stop": _action_typing_stop,
         "presence": _action_presence_set,
-        # Reactions
         "reaction_add": _action_reaction_add,
         "reaction_remove": _action_reaction_remove,
         "reaction_users": _action_reaction_users,
-        # Threads
         "thread_create": _action_thread_create,
         "thread_send": _action_thread_send,
         "thread_list": _action_thread_list,
@@ -2146,20 +2174,16 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         "thread_rename": _action_thread_rename,
         "thread_add_member": _action_thread_add_member,
         "thread_remove_member": _action_thread_remove_member,
-        # Polls
         "poll_send": _action_poll_send,
         "poll_results": _action_poll_results,
         "poll_end": _action_poll_end,
-        # Channels
         "channel_list": _action_channel_list,
         "channel_create": _action_channel_create,
         "channel_info": _action_channel_info,
         "channel_edit": _action_channel_edit,
         "channel_set_permissions": _action_channel_set_permissions,
         "forum_post": _action_forum_post,
-        # DMs
         "dm_send": _action_dm_send,
-        # Members & roles
         "member_list": _action_member_list,
         "member_info": _action_member_info,
         "member_timeout": _action_member_timeout,
@@ -2167,17 +2191,13 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         "role_assign": _action_role_assign,
         "role_remove": _action_role_remove,
         "role_edit": _action_role_edit,
-        # Webhooks
         "webhook_list": _action_webhook_list,
         "webhook_create": _action_webhook_create,
         "webhook_delete": _action_webhook_delete,
-        # Events
         "event_list": _action_event_list,
         "event_create": _action_event_create,
-        # Server
         "server_list": _action_server_list,
         "server_info": _action_server_info,
-        # Voice
         "voice_connect": _action_voice_connect,
         "voice_disconnect": _action_voice_disconnect,
         "voice_move": _action_voice_move,
@@ -2192,7 +2212,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         "voice_where": _action_voice_where,
         "voice_members": _action_voice_members,
         "voice_set_config": _action_voice_set_config,
-        # Workflows & Dashboards
         "workflow_start": _action_workflow_start,
         "workflow_cancel": _action_workflow_cancel,
         "dashboard_create": _action_dashboard_create,
@@ -2209,6 +2228,10 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         if not handler:
             return {"error": f"Unknown action: {action}"}
 
+        refusal = _refusal(action)
+        if refusal:
+            return {"error": refusal}
+
         try:
             result = handler(cmd)
             if hasattr(result, "__await__"):
@@ -2217,7 +2240,6 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
         except Exception as e:
             return {"error": str(e)}
 
-    # ── Run (reconnect=True is discord.py default) ─────────────────
 
     async def run_client():
         try:
@@ -2239,4 +2261,4 @@ def serve_cmd(ctx, server, channel, events, include_self, slash_commands_file,
             ),
         })
     except Exception as e:
-        emit({"event": "error", "message": f"Fatal: {e}"})
+        emit({"event": "error", "message": f"Fatal: {friendly_message(e)}"})

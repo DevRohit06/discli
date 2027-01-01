@@ -86,7 +86,7 @@ class OpenAITTS:
 class DeepgramTTS:
     """TTS provider backed by Deepgram Aura via the deepgram-sdk async REST API."""
 
-    # Default Aura 2 voice. Override by passing ``voice="aura-2-thalia-en"`` etc.
+    # Default Aura 2 voice; override with the voice argument.
     DEFAULT_MODEL = "aura-2-asteria-en"
     # 16-bit signed little-endian mono PCM — matches what ElevenLabs/OpenAI emit.
     SAMPLE_RATE = 24000
@@ -103,17 +103,13 @@ class DeepgramTTS:
     async def synthesize(
         self, text: str, *, voice: str = "default", speed: float = 1.0
     ) -> AsyncIterator[bytes]:
-        # Aura selects the voice via the model name (e.g. aura-2-asteria-en).
-        # If the caller passes an empty/sentinel value OR a voice name that
-        # doesn't look like an Aura model, fall back to DEFAULT_MODEL rather
-        # than letting Deepgram reject it (common when a bot is switched from
-        # OpenAI/ElevenLabs without updating the voice setting).
+        # Aura picks the voice from the model name. A name that is not aura-* falls back to DEFAULT_MODEL
+        # instead of letting Deepgram reject it (common after switching providers).
         if voice in ("default", "", None) or not str(voice).startswith("aura"):
             model = self.DEFAULT_MODEL
         else:
             model = voice
-        # AsyncDeepgramClient.speak.v1.audio.generate is an async generator
-        # that yields raw audio chunks — iterate it directly.
+        # generate() is an async generator; iterate it directly.
         async for chunk in self._client.speak.v1.audio.generate(
             text=text,
             model=model,

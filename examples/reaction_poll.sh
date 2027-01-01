@@ -10,7 +10,6 @@
 CHANNEL="${1:?Usage: $0 <channel> <question>}"
 QUESTION="${2:?Usage: $0 <channel> <question>}"
 
-# Send the poll message
 RESULT=$(discli --json message send "$CHANNEL" "📊 **Poll:** ${QUESTION}
 
 1️⃣ Option A
@@ -20,7 +19,6 @@ RESULT=$(discli --json message send "$CHANNEL" "📊 **Poll:** ${QUESTION}
 MSG_ID=$(echo "$RESULT" | jq -r '.id')
 echo "Poll created (message ID: $MSG_ID)"
 
-# Add reaction options
 discli reaction add "$CHANNEL" "$MSG_ID" "1️⃣"
 discli reaction add "$CHANNEL" "$MSG_ID" "2️⃣"
 discli reaction add "$CHANNEL" "$MSG_ID" "3️⃣"

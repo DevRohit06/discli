@@ -21,6 +21,7 @@ discli message search <channel> "query" --limit 100 [--author name] [--before YY
 discli message history <channel> --days 7
 discli message history <channel> --hours 24 --limit 500
 discli message bulk-delete <channel> <msg_id1> <msg_id2> ...
+discli message bulk-send <channel> "first message" "second message" [--delay 0.5]
 discli message pin <channel> <message_id> [--reason "why"]
 discli message unpin <channel> <message_id>
 discli message pins <channel> --limit 50
@@ -62,7 +63,17 @@ discli channel delete <channel>
 discli channel info <channel>
 discli channel forum-post <channel> "Post Title" "Post content"
 discli channel set-permissions <channel> <role-or-member> --allow send_messages,read_messages --deny manage_messages --target-type role
+discli channel move <channel> "Category Name" [--sync-permissions]   # or `none` to detach
+discli channel set-user-limit <voice_channel> 10                     # 0 clears the limit
+discli channel clone <channel> [--name copy-name] [--category "Category"]
 ```
+`channel clone` copies topic, NSFW, slowmode, bitrate, user limit and permission
+overwrites into a new channel. Needs Manage Channels.
+
+`channel move` needs Manage Channels on both the channel and the destination
+category. `--sync-permissions` copies the category's overwrites onto the
+channel (on a REST session discord.py would skip this silently; discli does
+it explicitly).
 
 **Channel listings are permission-scoped.** `channel list` and `server info` only report
 channels the bot can view, and from 2026-11-16 Discord omits the rest from the API
@@ -79,7 +90,7 @@ discli schedule run-now standup       # fire once, right now
 discli schedule remove standup
 discli schedule run                   # foreground scheduler; runs until interrupted
 ```
-Schedules live in `~/.discli/schedules.json`. Nothing fires until `discli schedule run` is running.
+Schedules live in `~/.discli/schedules.json`. Nothing fires until `discli schedule run` is running. Scheduled actions cannot be destructive and cannot use `--yes`: a destructive command (kick, ban, delete, prune) has to be run by hand, with confirmation.
 
 An `--action` is a **discli command line, not a shell command**. It is split with `shlex` and validated
 against the real command tree when you add it, so typos surface immediately rather than at 3am. Shell
@@ -91,6 +102,8 @@ passed through as literal arguments. Give either `--time HH:MM` (daily, `--tz` d
 `discli setup` is an interactive wizard for humans and is **not usable by you**. It refuses
 with exit 1 when stdin is not a terminal or `--json` is given, so calling it configures
 nothing. Use `discli config set token ...` and `discli permission set ...` directly instead.
+
+`--profile` and `DISCLI_PROFILE` only narrow the stored profile: a command must be allowed by both. Commands sent to `discli serve` over stdin are checked against the profile one action at a time, and destructive actions there need `discli serve --yes`. Assigning a role that grants administration needs the `full` profile.
 
 ```bash
 discli --version                           # installed version, e.g. "discli version 0.11.0"
@@ -138,11 +151,14 @@ discli role delete "server name" <role>
 discli role edit "server name" "Role" --name "New Name" --color 00ff00 --hoist --mentionable
 discli role assign "server name" <member> <role>
 discli role remove "server name" <member> <role>
+discli role move "server name" <role> 5              # position in the hierarchy (0 = bottom)
+discli role sync "server name" <source_role> <target_role>   # copy permissions only
 ```
 
 ### Members
 ```bash
 discli member list "server name" --limit 50
+discli member list "server name" --roles     # include roles, sort by hierarchy
 discli member info "server name" <member>
 discli member kick "server name" <member> --reason "reason"
 discli member ban "server name" <member> --reason "reason"
@@ -151,7 +167,17 @@ discli member timeout "server name" member 3600 --reason "Spam"
 discli member timeout "server name" member 0    # remove timeout
 discli member nick "server name" <member> "New Nickname"
 discli member nick "server name" <member> --clear
+discli member search "server name" "query" --limit 10   # no privileged intent needed
+discli member bulk-ban "server name" <user_id> <user_id> ... --delete-days 0 --reason "raid"  # up to 200 IDs
+discli member prune "server name" --days 7 --dry-run    # count first, then drop --dry-run to prune
 ```
+`member bulk-ban` takes numeric user IDs and works for users who are not in the server.
+`member prune` kicks members inactive for N days (1-30); `--dry-run` only reports the count.
+`member info` includes `guild_tag` when the member shows a server tag.
+Moving a member between voice channels is `discli voice move` (see Voice).
+A bot token cannot *add* a user to a server — Discord's Add Guild Member
+endpoint requires a user OAuth2 token with the `guilds.join` scope — and
+removing a member is `member kick`.
 
 ### Typing Indicator
 ```bash
@@ -170,9 +196,11 @@ discli webhook list <channel>
 discli webhook create <channel> "webhook-name"
 discli webhook send <channel> <webhook_id_or_name> "text" [--username "Name"] [--avatar-url URL]
 discli webhook send <channel> "announcer" "text" --embed-title "Title" --file report.pdf
+discli webhook edit <channel> "announcer" --name "New Name" [--avatar path/to/image.png]
 discli webhook delete <channel> <webhook_id>
 ```
 `webhook send` posts under a custom name and avatar without changing the bot's own identity.
+`webhook edit` changes the webhook's stored name and/or avatar.
 
 ### AutoMod
 ```bash
@@ -214,9 +242,19 @@ discli invite list "server name"
 discli invite info <code_or_url>
 discli invite create <channel> --max-age 3600 --max-uses 5 --temporary
 discli invite create <voice_channel> --activity <application_id>   # launches a Discord Activity
+discli invite create <channel> --role "Member" --role "Verified"   # roles granted on join (Community servers)
 discli invite delete <code_or_url>
 ```
 `--activity` takes a numeric application ID and only works on voice channels.
+
+### Stickers
+```bash
+discli sticker list "server name"
+discli sticker upload "server name" <name> path/to/sticker.png --emoji "👋" [--description "..."]
+discli sticker delete "server name" <sticker_name_or_id>
+```
+Stickers must be 512 KB or smaller; names are 2-30 characters. Upload and delete need
+Create/Manage Expressions.
 
 ### Emoji
 ```bash
@@ -229,13 +267,54 @@ Images must be 256 KB or smaller. Uploading needs the **Create Expressions** per
 which Discord split out of Manage Expressions in February 2026.
 `emoji list` returns a `mention` field (`<:name:id>`) you can pass straight to `discli reaction add`.
 
+### Soundboard
+```bash
+discli soundboard list "server name"
+discli soundboard upload "server name" <name> path/to/sound.mp3 [--volume 0.8] [--emoji "🔊"]
+discli soundboard delete "server name" <sound_name_or_id>
+discli soundboard play "server name" <voice_channel> <sound_name_or_id> [--source-server "other server"]
+```
+Sounds are MP3 or OGG, 512 KB or smaller, 5.2 seconds at most (the duration is not checked locally).
+`soundboard play` only works while the bot is connected to that voice channel; otherwise Discord refuses it.
+
+### Server Widget
+```bash
+discli server widget show "server name"       # widget.json: online count, invite, voice channels
+discli server widget settings "server name"   # enabled flag and invite channel
+discli server widget edit "server name" --enabled --channel "#general"
+```
+`widget show` works only when the widget is enabled. `widget edit` needs Manage Server.
+
+### Message forwarding
+```bash
+discli message forward <source_channel> <message_id> <destination_channel>
+discli message forward <source_channel> <message_id> <destination_channel> --only attachments [--attachment-id ID ...]
+discli message forward <source_channel> <message_id> <destination_channel> --only embed [--embed-index N ...]
+```
+Forwards show the original message and link back to it. `--only` forwards just the chosen attachments and/or embeds; with no IDs or indices, all of that kind are included. Polls, calls, and activities cannot be forwarded.
+
+### Bot identity
+```bash
+discli bot whoami                                 # bot user, its servers, and permission bitfields
+discli bot identity set --avatar path/to/avatar.png
+discli bot identity set --server "server name" --nick "Helper"
+discli bot identity set --server "server name" --clear-nick
+```
+Avatar and nickname are the only identity fields exposed here. Banner and bio are not included.
+
 ### Events
 ```bash
 discli event list "server"
 discli event create "server" "Event Name" "2026-04-01T18:00:00" --location "Park" --end-time "2026-04-01T20:00:00"
 discli event create "server" "Voice Hangout" "2026-04-01T18:00:00" --channel #voice-room
+discli event edit "server" <event_id> --name "New Name" --status active
 discli event delete "server" <event_id>
+discli event subscribers "server" <event_id> --limit 50
 ```
+`event edit` changes only the options you pass; `--status` accepts
+`scheduled`, `active`, `completed`, or `canceled`. Times are ISO 8601 — a
+timestamp without an offset is treated as UTC, and events are created
+guild-only (the only privacy level Discord accepts for scheduled events).
 
 ### Voice
 ```bash
@@ -248,6 +327,7 @@ discli voice pause <voice_channel>
 discli voice resume <voice_channel>
 discli voice listen <voice_channel> --stt deepgram|openai --duration 10
 discli voice status <voice_channel>
+discli voice set-status <voice_channel> "ranked, 2 more"   # up to 500 chars; --clear removes it
 discli voice config <voice_channel> --tts elevenlabs --stt deepgram --vad enabled
 discli voice move "server name" <member> <voice_channel> [--reason "why"]
 ```
@@ -411,4 +491,8 @@ discli permission set full       # Full access (default)
 ```bash
 discli audit show --limit 20
 discli --json audit show
+discli audit search "ban"                    # text match anywhere in the entry
+discli audit search --command member --user alice --limit 10
 ```
+`audit search` reads the local log of what **discli** did. For Discord's own
+record of what happened in the server, use `discli server audit-log`.

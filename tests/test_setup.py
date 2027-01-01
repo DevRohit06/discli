@@ -65,7 +65,6 @@ def test_a_restricted_profile_cannot_run_the_wizard():
     assert "denied by the 'readonly' permission profile" in result.output
 
 
-# ── step 1: token ──────────────────────────────────────────────────
 
 
 class _FakeUser:
@@ -99,7 +98,6 @@ async def test_identify_reports_the_bot_and_the_servers_it_is_in():
     assert info == {"id": 42, "name": "testbot", "guilds": ["Guild A", "Guild B"], "more": 0}
 
 
-# ── step 2: invite URL ─────────────────────────────────────────────
 
 
 def test_invite_url_carries_the_bitfield_for_the_chosen_permissions():
@@ -139,7 +137,6 @@ def test_every_bundled_permission_is_one_discli_actually_uses():
             )
 
 
-# ── step 4: voice provider env vars ────────────────────────────────
 
 
 def test_export_lines_use_posix_shell_syntax():
@@ -172,7 +169,6 @@ def test_export_lines_quote_a_placeholder_that_the_shell_would_eat():
     assert lines == ["export ELEVENLABS_API_KEY='<your-key>'"]
 
 
-# ── driving the whole wizard ───────────────────────────────────────
 
 
 WIZARD_INPUT = "tok-abc\ny\nn\nn\nn\nchat\nn\n"
@@ -206,18 +202,14 @@ def wizard(monkeypatch):
     monkeypatch.delenv("DISCORD_BOT_TOKEN", raising=False)
 
     saved = {}
-    # Store-backed rather than a black hole: step 5 runs doctor's real token
-    # check, which reads load_config(), so a save that went nowhere would
-    # make the wizard report a failure it had just fixed.
+    # Store-backed: step 5 runs doctor's real token check, which reads load_config(), so a save must land.
     store = lambda *a, **k: dict(saved)
     monkeypatch.setattr("discli.config.load_config", store)
-    # doctor.py binds load_config at import, so patching discli.config alone
-    # never reaches step 5's token check.
+    # doctor binds load_config at import, so patch it there too.
     monkeypatch.setattr("discli.commands.doctor.load_config", store)
     monkeypatch.setattr("discli.config.save_config", lambda data, *a, **k: saved.update(data))
     monkeypatch.setattr("discli.security.set_active_profile", lambda name: saved.update(profile=name))
-    # Without this the voice step branches on whether the developer happens
-    # to have the voice extras installed, and WIZARD_INPUT stops lining up.
+    # Pin the voice step so WIZARD_INPUT does not depend on the installed extras.
     monkeypatch.setattr("discli.commands.doctor._voice_extras_installed", lambda: False)
     monkeypatch.setattr(
         "discli.client.run_rest_action",
@@ -252,7 +244,6 @@ def test_a_token_discord_rejects_is_never_saved(wizard, monkeypatch):
     assert "No working bot token" in result.output
 
 
-# ── step 2: invite ─────────────────────────────────────────────────
 
 
 def test_the_wizard_offers_an_invite_url_for_the_bot_it_authenticated(wizard):
@@ -273,7 +264,6 @@ def _messaging_names():
     return BUNDLES["messaging"][1]
 
 
-# ── step 3: permission profile ─────────────────────────────────────
 
 
 def test_the_wizard_writes_the_chosen_permission_profile(wizard):
@@ -292,7 +282,6 @@ def test_choosing_a_restricted_profile_names_the_way_back_in(wizard):
     assert "--profile full setup" in result.output
 
 
-# ── step 4: voice ──────────────────────────────────────────────────
 
 
 def test_declining_voice_asks_nothing_further_about_providers(wizard):
@@ -311,9 +300,7 @@ def test_choosing_a_tts_provider_names_the_variables_to_export(wizard, monkeypat
     which variables to set."""
     monkeypatch.setattr("discli.commands.doctor._voice_extras_installed", lambda: True)
     monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
-    # Claiming the extras are installed also makes doctor run the real VOICE
-    # section, which fails on a machine without libopus. This test is about
-    # step 4, so step 5 is stubbed out rather than asserted around.
+    # Claiming the extras are installed makes doctor run the libopus-dependent voice checks, so stub step 5.
     monkeypatch.setattr("discli.commands.doctor._gather", lambda server=None: [])
 
     result = CliRunner().invoke(
@@ -373,7 +360,6 @@ def test_an_active_custom_profile_stays_selectable(monkeypatch, tmp_path, wizard
     assert "is not one of" not in result.output
 
 
-# ── exit status and stream detection ───────────────────────────────
 
 
 class _Stream:

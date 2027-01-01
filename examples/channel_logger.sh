@@ -14,7 +14,6 @@ echo "Logging #${CHANNEL} to ${LOGFILE}..."
 discli listen --json --channel "$CHANNEL" --events messages | while read -r event; do
     echo "$event" >> "$LOGFILE"
 
-    # Print a summary to terminal
     author=$(echo "$event" | jq -r '.author')
     content=$(echo "$event" | jq -r '.content')
     echo "[$(date +%H:%M:%S)] ${author}: ${content}"

@@ -249,3 +249,31 @@ pip install --force-reinstall 'discord-cli-agent[voice]'
 ```bash
 discli doctor --json | jq '.sections[].checks[] | select(.ok==false)'
 ```
+
+---
+
+## Error messages
+
+discli turns Discord and network failures into one-line messages. You should not see a
+traceback in normal use.
+
+**"Could not reach Discord."** The machine cannot connect to `discord.com`. Check the internet
+connection, any proxy settings, and firewall rules. Then run the command again.
+
+**"--yes must come before the command name."** Global options (`--yes`, `--json`, `--token`,
+`--profile`) go before the command:
+
+```bash
+discli --yes member kick SERVER MEMBER
+```
+
+**"... is not valid JSON."** The config file `~/.discli/config.json` is damaged. discli ignores
+it for a single run and keeps other settings safe. Fix or delete the file, then run
+`discli config set token YOUR_TOKEN` again.
+
+**"Something went wrong: ..."** An unexpected error. Run the command again. To see the full
+traceback for a bug report, set `DISCLI_DEBUG=1`:
+
+```bash
+DISCLI_DEBUG=1 discli server list
+```

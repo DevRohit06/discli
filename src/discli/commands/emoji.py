@@ -1,10 +1,10 @@
 import click
+import discord
 
 from discli.client import run_rest
 from discli.utils import output, resolve_guild, resolve_role
 
-# Discord rejects emoji images larger than 256 KB. Checking locally turns an
-# opaque 400 into an actionable message before the upload is attempted.
+# Discord rejects emoji over 256 KB; check locally for a clear message.
 MAX_EMOJI_BYTES = 256 * 1024
 
 
@@ -117,8 +117,17 @@ def emoji_rename(ctx, server, emoji, new_name, reason):
             guild = await resolve_guild(client, server)
             target = await _resolve_emoji(guild, emoji)
             previous = target.name
-            updated = await target.edit(name=new_name, reason=reason)
-            data = _serialize(updated or target)
+
+            # Emoji.edit() rebuilds its result from the Gateway guild cache, which is empty here, so a
+            # successful rename would raise. Call the HTTP layer and rebuild the two changed fields.
+            await client.http.edit_custom_emoji(
+                guild.id, target.id, payload={"name": new_name}, reason=reason
+            )
+            data = _serialize(target)
+            data["name"] = new_name
+            data["mention"] = str(
+                discord.PartialEmoji(id=target.id, name=new_name, animated=target.animated)
+            )
             data["previous_name"] = previous
             audit_log("emoji rename", {"server": server, "from": previous, "to": new_name})
             output(ctx, data, plain_text=f"Renamed emoji '{previous}' to '{new_name}'")

@@ -1,4 +1,6 @@
 import click
+import discord
+from discord.http import Route
 
 from discli.client import run_rest
 from discli.utils import fetch_guilds, output, resolve_guild, warn_channel_visibility
@@ -115,13 +117,20 @@ def server_audit_log(ctx, server, limit, action_name, user, show_changes):
 
             entries = []
             async for entry in guild.audit_logs(**kwargs):
+                # entry.target can raise when the entry has no resolvable target
+                # (e.g. some member_move entries), so never let one bad entry kill the log.
+                try:
+                    target = entry.target
+                except Exception:
+                    target = None
+                target_id = getattr(target, "id", None)
                 record = {
                     "id": str(entry.id),
                     "action": entry.action.name,
                     "user": str(entry.user) if entry.user else None,
                     "user_id": str(entry.user_id) if entry.user_id else None,
-                    "target": str(entry.target) if entry.target is not None else None,
-                    "target_id": str(getattr(entry.target, "id", "")) or None,
+                    "target": str(target) if target is not None else None,
+                    "target_id": str(target_id) if target_id is not None else None,
                     "reason": entry.reason,
                     "timestamp": entry.created_at.isoformat(),
                 }
@@ -211,8 +220,7 @@ def server_edit(ctx, server, name, description, icon, banner, verification_level
                 kwargs["reason"] = reason
 
             updated = await guild.edit(**kwargs)
-            # Guild.edit returns the updated guild on success, but older paths
-            # can return None; fall back to the resolved guild for reporting.
+            # Guild.edit can return None on some paths; fall back to the resolved guild.
             updated = updated or guild
             changed = sorted(k for k in kwargs if k != "reason")
             audit_log("server edit", {"server": server, "changed": changed})
@@ -344,15 +352,144 @@ def onboarding_edit(ctx, server, enabled, mode, default_channels, reason):
                 kwargs["default_channels"] = resolved
 
             await guild.edit_onboarding(**kwargs)
-            changed = sorted(k for k in kwargs if k != "reason")
+            # Report the values that were set, not just the field names.
+            values = {}
+            for key, value in kwargs.items():
+                if key == "reason":
+                    continue
+                if key == "default_channels":
+                    values[key] = [f"#{ch.name}" for ch in value]
+                elif key == "mode":
+                    values[key] = mode
+                else:
+                    values[key] = value
+            changed = sorted(values)
             audit_log("server onboarding edit", {"server": server, "changed": changed})
-            output(ctx, {"server": guild.name, "changed": changed},
-                   plain_text=f"Updated onboarding for {guild.name}: {', '.join(changed)}")
+            shown = ", ".join(f"{k}={v}" for k, v in values.items())
+            output(ctx, {"server": guild.name, "changed": changed, "values": values},
+                   plain_text=f"Updated onboarding for {guild.name}: {shown}")
         return _action(client)
 
     run_rest(ctx, action)
 
 
-# Imported last, and for its side effect: server_spec decorates server_group
-# with export/diff/apply, so the group must already exist above.
+@server_group.group("widget")
+def server_widget_group():
+    """Show or edit the server's public widget (widget.json)."""
+
+
+@server_widget_group.command("show")
+@click.argument("server")
+@click.pass_context
+def server_widget_show(ctx, server):
+    """Show the public widget data: online count, invite, and voice channels.
+
+    Works for any server whose widget is enabled. Offline members are not listed.
+    """
+
+    def action(client):
+        async def _action(client):
+            guild = await resolve_guild(client, server)
+            try:
+                data = await client.http.request(Route("GET", "/guilds/{guild_id}/widget.json", guild_id=guild.id))
+            except discord.HTTPException as exc:
+                if getattr(exc, "code", None) == 50004:
+                    # The public widget endpoint can answer 50004 for minutes after enabling; the private settings
+                    # endpoint updates at once. Use it to tell 'propagating' from 'disabled'.
+                    try:
+                        settings = await client.http.request(
+                            Route("GET", "/guilds/{guild_id}/widget", guild_id=guild.id)
+                        )
+                    except discord.HTTPException:
+                        settings = {}  # fall back to the plain "disabled" hint
+                    if settings.get("enabled"):
+                        raise click.ClickException(
+                            "The widget is enabled, but its public data is not published yet. "
+                            "This can take a few minutes after enabling; retry shortly. "
+                            "`discli server widget settings` shows the enabled state."
+                        )
+                    raise click.ClickException(
+                        "The widget is disabled for this server. Enable it with: "
+                        f"discli server widget edit \"{server}\" --enabled"
+                    )
+                raise
+            result = {
+                "id": str(data.get("id", guild.id)),
+                "name": data.get("name"),
+                "instant_invite": data.get("instant_invite"),
+                "presence_count": data.get("presence_count"),
+                "channels": [{"id": c.get("id"), "name": c.get("name"), "position": c.get("position")}
+                             for c in data.get("channels", [])],
+                "members": [{"id": m.get("id"), "username": m.get("username"), "status": m.get("status")}
+                            for m in data.get("members", [])],
+            }
+            plain_lines = [
+                f"{result['name']}: {result['presence_count']} online",
+                f"Invite: {result['instant_invite'] or '(none set)'}",
+            ]
+            output(ctx, result, plain_text="\n".join(plain_lines))
+        return _action(client)
+
+    run_rest(ctx, action)
+
+
+@server_widget_group.command("settings")
+@click.argument("server")
+@click.pass_context
+def server_widget_settings(ctx, server):
+    """Show whether the widget is enabled and which channel its invite uses."""
+
+    def action(client):
+        async def _action(client):
+            guild = await resolve_guild(client, server)
+            data = await client.http.request(Route("GET", "/guilds/{guild_id}/widget", guild_id=guild.id))
+            result = {
+                "enabled": bool(data.get("enabled")),
+                "channel_id": str(data["channel_id"]) if data.get("channel_id") else None,
+            }
+            output(ctx, result, plain_text=f"Widget enabled: {result['enabled']}, invite channel: {result['channel_id']}")
+        return _action(client)
+
+    run_rest(ctx, action)
+
+
+@server_widget_group.command("edit")
+@click.argument("server")
+@click.option("--enabled/--disabled", "enabled", default=None, help="Turn the widget on or off.")
+@click.option("--channel", default=None, help="Channel the widget's invite points to (ID or name).")
+@click.option("--reason", default=None, help="Audit log reason.")
+@click.pass_context
+def server_widget_edit(ctx, server, enabled, channel, reason):
+    """Enable or disable the widget, or set its invite channel. Needs Manage Server."""
+    if enabled is None and channel is None:
+        raise click.ClickException("Pass --enabled/--disabled and/or --channel.")
+    from discli.security import audit_log
+    from discli.utils import resolve_channel
+
+    def action(client):
+        async def _action(client):
+            guild = await resolve_guild(client, server)
+            payload = {}
+            if enabled is not None:
+                payload["enabled"] = enabled
+            if channel is not None:
+                ch = await resolve_channel(client, channel)
+                payload["channel_id"] = str(ch.id)
+            data = await client.http.request(
+                Route("PATCH", "/guilds/{guild_id}/widget", guild_id=guild.id),
+                json=payload,
+                reason=reason,
+            )
+            audit_log("server widget edit", {"server": server, **payload})
+            result = {
+                "enabled": bool(data.get("enabled")),
+                "channel_id": str(data["channel_id"]) if data.get("channel_id") else None,
+            }
+            output(ctx, result, plain_text=f"Widget enabled: {result['enabled']}, invite channel: {result['channel_id']}")
+        return _action(client)
+
+    run_rest(ctx, action)
+
+
+# Imported last for its side effect: server_spec adds export, diff, and apply to server_group.
 from discli.commands import server_spec  # noqa: E402,F401

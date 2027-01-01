@@ -35,3 +35,15 @@ def no_network(monkeypatch):
 
     monkeypatch.setattr(discord.http.HTTPClient, "request", _blocked)
     monkeypatch.setattr(discord.http.HTTPClient, "static_login", _blocked)
+
+
+@pytest.fixture(autouse=True)
+def isolated_audit_log(monkeypatch, tmp_path):
+    """Keep the audit log out of the real ~/.discli while tests run.
+
+    Destructive commands write an audit entry when they are confirmed, so a test
+    that exercises one would otherwise append to the developer's own log.
+    """
+    from discli import security
+
+    monkeypatch.setattr(security, "AUDIT_LOG_PATH", tmp_path / "audit.log")

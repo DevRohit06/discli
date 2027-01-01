@@ -13,9 +13,6 @@ class InteractError(Exception):
     """Raised for interaction engine failures."""
 
 
-# ---------------------------------------------------------------------------
-# Prefix routing map
-# ---------------------------------------------------------------------------
 
 _PREFIX_MAP: dict[str, str] = {
     "modal:": "modal",
@@ -25,9 +22,6 @@ _PREFIX_MAP: dict[str, str] = {
 }
 
 
-# ---------------------------------------------------------------------------
-# Data models
-# ---------------------------------------------------------------------------
 
 
 @dataclass
@@ -104,10 +98,8 @@ class DashboardDefinition:
     components: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
-        # Discord stamps IS_COMPONENTS_V2 on a message when it is sent and the
-        # flag cannot be toggled afterwards, so a dashboard cannot page from an
-        # embed layout into a v2 one. Catch that here rather than at the edit
-        # that fails halfway through a user's navigation.
+        # Discord fixes IS_COMPONENTS_V2 when a message is sent, so a dashboard cannot page from an embed
+        # layout into a v2 one. Reject the mix here, before a page fails halfway through navigation.
         layouts = {page.layout for page in self.pages}
         if len(layouts) > 1:
             raise InteractError(
@@ -131,9 +123,6 @@ class DashboardState:
     data: dict[str, Any] = field(default_factory=dict)
 
 
-# ---------------------------------------------------------------------------
-# Components v2 block rendering
-# ---------------------------------------------------------------------------
 
 V2_BLOCK_TYPES = ("container", "text", "section", "separator", "gallery", "buttons")
 
@@ -204,8 +193,7 @@ def build_v2_block(spec: dict[str, Any], dashboard_id: str):
         content = spec.get("content")
         if not content:
             raise InteractError("A 'section' block needs 'content'.")
-        # Section requires an accessory; a thumbnail is the natural default,
-        # and a button is the other thing Discord allows there.
+        # Section requires an accessory: a thumbnail by default, or a button.
         if spec.get("button"):
             accessory = _v2_button(spec["button"], dashboard_id)
         elif spec.get("thumbnail"):
@@ -251,9 +239,26 @@ def build_v2_view(page: "DashboardPage", dashboard_id: str, *, nav: list | None 
     return view
 
 
-# ---------------------------------------------------------------------------
-# InteractEngine
-# ---------------------------------------------------------------------------
+
+
+def _uses_dashboard(message, dashboard_id: str) -> bool:
+    """True when a message carries a component whose custom_id belongs to a dashboard."""
+    prefix = f"dash:{dashboard_id}:"
+
+    def walk(node) -> bool:
+        custom_id = getattr(node, "custom_id", None)
+        if isinstance(custom_id, str) and custom_id.startswith(prefix):
+            return True
+        for attr in ("children", "components", "items", "accessory"):
+            value = getattr(node, attr, None)
+            if value is None:
+                continue
+            for child in (value if isinstance(value, (list, tuple)) else [value]):
+                if walk(child):
+                    return True
+        return False
+
+    return any(walk(c) for c in (message.components or []))
 
 
 class InteractEngine:
@@ -264,17 +269,14 @@ class InteractEngine:
         self.workflows: dict[str, WorkflowState] = {}
         self.dashboards: dict[str, DashboardState] = {}
 
-        # Stored definitions
         self._workflow_defs: dict[str, WorkflowDefinition] = {}
         self._dashboard_defs: dict[str, DashboardDefinition] = {}
 
-        # Background tasks
         self._timeout_tasks: dict[str, asyncio.Task] = {}
         self._refresh_tasks: dict[str, asyncio.Task] = {}
 
         self._on_event: Callable[[dict[str, Any]], None] | None = None
 
-    # ------------------------------------------------------------------ events
 
     def set_event_handler(self, handler: Callable[[dict[str, Any]], None]) -> None:
         """Register a callback that receives engine events."""
@@ -285,7 +287,6 @@ class InteractEngine:
         if self._on_event is not None:
             self._on_event(event)
 
-    # ----------------------------------------------------------------- routing
 
     @staticmethod
     def route_custom_id(custom_id: str) -> str | None:
@@ -299,7 +300,6 @@ class InteractEngine:
                 return handler
         return None
 
-    # --------------------------------------------------------------- modal builder
 
     @staticmethod
     def build_modal(
@@ -344,7 +344,6 @@ class InteractEngine:
 
         return modal
 
-    # --------------------------------------------------------------- workflow
 
     async def workflow_start(
         self,
@@ -475,7 +474,6 @@ class InteractEngine:
             )
             return
 
-        # Record the user's response
         state.collected_data[step_id] = action
 
         self._emit(
@@ -488,7 +486,6 @@ class InteractEngine:
             }
         )
 
-        # Determine next step
         definition = self._workflow_defs.get(wf_id)
         if definition is None:
             return
@@ -504,18 +501,15 @@ class InteractEngine:
         elif isinstance(current_step_obj.next, str):
             next_step_id = current_step_obj.next
         else:
-            # Auto-advance to next step in list
             idx = definition.steps.index(current_step_obj)
             if idx + 1 < len(definition.steps):
                 next_step_id = definition.steps[idx + 1].step_id
 
-        # Cancel timeout before advancing
         old_task = self._timeout_tasks.pop(key, None)
         if old_task is not None:
             old_task.cancel()
 
         if next_step_id is None:
-            # Workflow finished
             self.workflows.pop(key, None)
             self._emit(
                 {
@@ -546,7 +540,6 @@ class InteractEngine:
         if task is not None:
             task.cancel()
 
-    # --------------------------------------------------------------- dashboard
 
     async def dashboard_create(
         self,
@@ -581,8 +574,7 @@ class InteractEngine:
 
         if page.is_v2():
             view = build_v2_view(page, definition.dashboard_id, nav=nav)
-            # A Components v2 message carries no content and no embeds;
-            # Discord rejects the message outright if it does.
+            # Components v2 messages carry no content or embeds, and Discord rejects them if sent.
             payload = {"view": view}
         else:
             payload = {"embed": self._page_embed(page), "view": self._page_view(definition, page, nav)}
@@ -753,7 +745,13 @@ class InteractEngine:
         dashboard_id: str,
         channel: discord.TextChannel,
     ) -> None:
-        """Delete a dashboard message and clean up state."""
+        """Delete a dashboard message and clean up state.
+
+        A one-shot CLI call starts with empty state, so the dashboard is usually
+        not in memory. The message is then found in the channel by the
+        ``dash:<id>:`` custom_ids its buttons carry. If it cannot be found the
+        call fails; it used to report success for any ID.
+        """
         state = self.dashboards.pop(dashboard_id, None)
         self._dashboard_defs.pop(dashboard_id, None)
 
@@ -761,14 +759,24 @@ class InteractEngine:
         if task is not None:
             task.cancel()
 
-        if state is not None and state.message_id is not None:
+        message_id = state.message_id if state is not None else None
+        if message_id is not None:
             try:
-                msg = await channel.fetch_message(state.message_id)
+                msg = await channel.fetch_message(message_id)
                 await msg.delete()
             except discord.NotFound:
                 pass
+            return
 
-    # -------------------------------------------------------------------- close
+        async for msg in channel.history(limit=200):
+            if _uses_dashboard(msg, dashboard_id):
+                await msg.delete()
+                return
+        raise InteractError(
+            f"Dashboard '{dashboard_id}' not found in #{channel.name} "
+            "(no message with its controls in the last 200 messages)."
+        )
+
 
     async def close(self) -> None:
         """Cancel all background tasks and clear all state."""

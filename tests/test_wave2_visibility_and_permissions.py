@@ -49,7 +49,6 @@ def _run(monkeypatch, client, argv, **kwargs):
     return CliRunner().invoke(main, ["--token", "token", *argv], **kwargs)
 
 
-# ── channel visibility disclosure ──────────────────────────────────
 
 
 class _FakeTextChannel(discord.TextChannel):
@@ -137,7 +136,6 @@ def test_server_info_emits_visibility_note(monkeypatch):
     assert CHANNEL_VISIBILITY_NOTE in result.stderr
 
 
-# ── doctor permission bitfield ─────────────────────────────────────
 
 
 def _doctor_client(perms, guild_name="Test"):
@@ -170,8 +168,7 @@ def test_doctor_without_server_skips_permission_check(monkeypatch):
 
 
 def test_doctor_detects_pin_messages_regression(monkeypatch):
-    # The exact shape of the problem: a bot invited before January 2026 holds
-    # manage_messages and used to be able to pin. It no longer can.
+    # Invited before January 2026, the bot has manage_messages but can no longer pin.
     perms = discord.Permissions(manage_messages=True, view_channel=True)
     result = _run_doctor(monkeypatch, _doctor_client(perms), ["doctor", "--server", "123"])
 

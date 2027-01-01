@@ -233,8 +233,16 @@ discli has built-in security that complements moderation bots:
 - **Permission profiles**: `discli --profile moderation` restricts commands to a moderation-safe subset: read, moderate members and messages, manage AutoMod, lock channels, plus voice and interactive components. It cannot create or delete channels and roles, edit server settings, manage webhooks or emoji, schedule commands, or change discli's own permission profile.
 - **Audit log**: All destructive actions logged to `~/.discli/audit.log`
 - **Rate limiter**: Built-in 5 calls/5s rate limit on destructive actions
-- **Confirmation prompts**: Kick/ban/delete require `--yes` flag
+- **Confirmation prompts**: Kick/ban/delete require `--yes` flag. Scheduled actions cannot use `--yes` at all, so a destructive command never runs unattended from `discli schedule`
+- **Profile override only narrows**: `--profile` (and `DISCLI_PROFILE`) cannot grant more than the stored profile allows
+- **Privileged roles**: `role assign` refuses roles with administrator or management permissions outside the `full` profile, and `invite create --role` refuses them for every invite
 - **User permission checking**: `--triggered-by USER_ID` verifies Discord permissions before acting
+
+### Bulk moderation commands
+
+- `member search SERVER QUERY` finds members by username or nickname without the Server Members intent (`--limit 1-100`).
+- `member bulk-ban SERVER USER_IDS...` bans up to 200 users in one request, including users who are not in the server. `--delete-days` is 0-7 and defaults to 0.
+- `member prune SERVER --days N --dry-run` removes members inactive for N days (1-30). Run it with `--dry-run` first to see the count.
 
 ## Guidelines
 

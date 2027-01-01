@@ -73,7 +73,6 @@ def _hit(message_id="900", content="the outage", channel_id="55", hit=True):
     }
 
 
-# ── message search-server ──────────────────────────────────────────
 
 
 def test_search_server_returns_results(monkeypatch):
@@ -176,8 +175,7 @@ def test_search_server_repeats_array_params(monkeypatch):
         ["message", "search-server", "123", "x", "--author", "7", "--author", "8"],
     )
 
-    # Discord expects ?author_id=7&author_id=8, which needs repeated keys --
-    # a dict would silently keep only the last one.
+    # Repeated keys: a dict would keep only the last author_id.
     assert capture["params"].count(("author_id", "7")) == 1
     assert capture["params"].count(("author_id", "8")) == 1
 
@@ -226,7 +224,6 @@ def test_search_server_unknown_channel(monkeypatch):
     assert "Channel not found" in result.output
 
 
-# ── schedule: action parsing ───────────────────────────────────────
 
 
 def test_parse_action_accepts_a_valid_command():
@@ -294,7 +291,6 @@ def test_parse_action_rejects_empty():
         schedule_mod.parse_action("   ")
 
 
-# ── schedule: duration and time parsing ────────────────────────────
 
 
 @pytest.mark.parametrize("value,seconds", [
@@ -342,7 +338,6 @@ def test_parse_time_rejects_unknown_timezone():
     assert "Unknown timezone" in str(exc.value)
 
 
-# ── schedule: CRUD ─────────────────────────────────────────────────
 
 
 @pytest.fixture
@@ -450,15 +445,12 @@ def test_schedule_run_refuses_when_nothing_enabled(store):
     assert "No enabled schedules" in result.output
 
 
-# ── schedule: action execution ─────────────────────────────────────
 
 
 def test_run_action_reports_failure_without_raising(monkeypatch):
     """A failing action must be recorded, never propagate into the scheduler."""
     monkeypatch.delenv("DISCORD_BOT_TOKEN", raising=False)
-    # discli.cli does `from discli.config import load_config` at import time,
-    # so patching discli.config.load_config here would be a no-op and the real
-    # ~/.discli/config.json token would be picked up.
+    # discli.cli imports load_config by name, so patch it there, not in discli.config.
     monkeypatch.setattr("discli.cli.load_config", lambda: {})
 
     ok, detail = schedule_mod.run_action(["server", "list"])

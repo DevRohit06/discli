@@ -15,7 +15,6 @@ def allowed(path, profile):
     return is_command_allowed(path, profile_override=profile)
 
 
-# ── the regression that started this ───────────────────────────────
 
 
 def test_moderation_is_not_a_synonym_for_full():
@@ -31,7 +30,6 @@ def test_moderation_cannot_promote_itself():
     assert allowed("permission set", "moderation") is False
 
 
-# ── what a moderator can do ────────────────────────────────────────
 
 
 @pytest.mark.parametrize("path", [
@@ -49,7 +47,6 @@ def test_moderation_allows_moderation(path):
     assert allowed(path, "moderation") is True, f"{path} should be allowed"
 
 
-# ── what it must not ───────────────────────────────────────────────
 
 
 @pytest.mark.parametrize("path", [
@@ -86,7 +83,6 @@ def test_prefix_matching_does_not_leak_siblings():
     assert allowed("audit clear", "moderation") is False
 
 
-# ── the other profiles still behave ────────────────────────────────
 
 
 def test_full_allows_everything():
@@ -130,13 +126,8 @@ def test_moderation_keeps_voice_and_interact_in_scope():
         assert allowed(path, "moderation") is True, f"{path} should stay allowed"
 
 
-# ── enforcement, not just policy ───────────────────────────────────
-#
-# Found by running the real CLI: `is_command_allowed()` said "permission set"
-# was denied under moderation, and it was -- but nothing ever *called* the
-# check for that command. _check_permission() lived inside run_rest() /
-# run_gateway(), so every command that does not talk to Discord skipped it and
-# `discli --profile moderation permission set full` simply succeeded.
+# _check_permission() ran only inside run_rest() and run_gateway(), so local commands skipped the profile.
+# `--profile moderation permission set full` used to succeed. Local commands must call enforce_profile().
 
 
 LOCAL_COMMANDS = [
@@ -183,6 +174,7 @@ ENFORCEMENT_EXEMPT = {
     "automod disable": "delegates to _set_enabled",
     # Read-only and local; allowed by every profile including readonly.
     "audit show": "read-only local",
+    "audit search": "read-only local",
     "config show": "read-only local",
     "permission show": "read-only local",
     "permission profiles": "read-only local",
@@ -227,7 +219,6 @@ def test_no_command_silently_skips_the_permission_check():
     )
 
 
-# ── prefix grants must not silently widen ──────────────────────────
 
 
 @pytest.mark.parametrize("profile", ["chat", "readonly", "moderation"])

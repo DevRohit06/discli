@@ -5,6 +5,9 @@ dist/
 build/
 *.egg
 
+# Local virtualenv (uv sync creates it)
+.venv/
+
 # Docs build output
 docs/dist/
 docs/.astro/

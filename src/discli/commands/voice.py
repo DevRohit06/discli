@@ -49,7 +49,6 @@ def _resolve_voice_channel(client, channel_identifier: str, server: str | None):
     else:
         guilds = client.guilds
 
-    # Try by ID first
     try:
         channel_id = int(channel_identifier)
         ch = client.get_channel(channel_id)
@@ -58,7 +57,6 @@ def _resolve_voice_channel(client, channel_identifier: str, server: str | None):
     except ValueError:
         pass
 
-    # Try by name
     for guild in guilds:
         for ch in guild.voice_channels:
             if ch.name.lower() == channel_identifier.lower():
@@ -418,9 +416,8 @@ def voice_capture(ctx, server, duration, output_dir):
                     "Reconnect via 'discli voice join' (uses VoiceRecvClient)."
                 )
 
-            # voice_recv raises if a sink is already attached. Stop the active
-            # listener (e.g. from `discli voice listen` or a serve session)
-            # before attaching the capture sink.
+            # voice_recv raises if a sink is already attached, so stop an active listener first (e.g. from
+            # `voice listen` or a serve session).
             if getattr(vc, "is_listening", lambda: False)():
                 raise click.ClickException(
                     "Another listening session is already active on this voice "
@@ -557,7 +554,9 @@ def voice_where(ctx, user, server):
 
             matches = []
             for guild in guilds:
-                for member_id, vs in guild.voice_states.items():
+                # discord.py 2.x removed Guild.voice_states; the cache is guild._voice_states, filled by the
+                # voice-states intent this command already requests.
+                for member_id, vs in guild._voice_states.items():
                     if user_id is not None and member_id != user_id:
                         continue
                     member = guild.get_member(member_id)
@@ -727,6 +726,53 @@ def voice_move(ctx, server, member, channel, reason):
                 "moved": True,
             }
             output(ctx, data, plain_text=f"Moved {name} to voice channel #{target.name}")
+        return _action(client)
+
+    run_rest(ctx, action)
+
+
+# Discord caps a voice channel status at 500 characters.
+MAX_VOICE_STATUS = 500
+
+
+@voice_group.command("set-status")
+@click.argument("channel")
+@click.argument("text", required=False)
+@click.option("--clear", is_flag=True, default=False, help="Clear the status instead of setting it.")
+@click.pass_context
+def voice_set_status(ctx, channel, text, clear):
+    """Set a voice channel's status line (up to 500 characters).
+
+    Needs the Set Voice Channel Status permission, plus Manage Channels when the
+    bot is not connected to that channel. `voice status` is the read-only
+    command for live connections.
+    """
+    from discord.http import Route
+
+    from discli.security import audit_log
+    from discli.utils import resolve_channel
+
+    if clear and text is not None:
+        raise click.ClickException("Pass either TEXT or --clear, not both.")
+    if not clear and text is None:
+        raise click.ClickException("Provide TEXT to set, or --clear to remove the status.")
+    if text is not None and len(text) > MAX_VOICE_STATUS:
+        raise click.ClickException(f"Voice status is limited to {MAX_VOICE_STATUS} characters.")
+    value = None if clear else text
+
+    def action(client):
+        async def _action(client):
+            ch = await resolve_channel(client, channel)
+            if not isinstance(ch, discord.VoiceChannel | discord.StageChannel):
+                raise click.ClickException(f"Not a voice channel: {channel}")
+            await client.http.request(
+                Route("PUT", "/channels/{channel_id}/voice-status", channel_id=ch.id),
+                json={"status": value},
+                reason=None,
+            )
+            audit_log("voice set-status", {"channel": str(ch.id), "cleared": clear})
+            plain = f"Cleared status in {ch.name}" if clear else f"Set status in {ch.name}"
+            output(ctx, {"channel_id": str(ch.id), "status": value}, plain_text=plain)
         return _action(client)
 
     run_rest(ctx, action)

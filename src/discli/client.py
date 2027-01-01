@@ -44,8 +44,7 @@ def build_gateway_intents(features: Iterable[str] = ()) -> discord.Intents:
         intents.dm_messages = True
         intents.message_content = True
     if "reactions" in selected:
-        # discord.py's cached reaction events need message create events to
-        # populate the message cache, but they do not need message content.
+        # Reaction events need message creates to fill the cache, not message content.
         intents.guild_messages = True
         intents.dm_messages = True
         intents.guild_reactions = True
@@ -66,13 +65,8 @@ def gateway_features_for_events(events: set[str] | None) -> set[str]:
 
 async def run_rest_action(token: str, action: Action) -> Any:
     """Authenticate for HTTP operations without opening a Gateway session."""
-    # discord.py guards Guild.fetch_members() locally on Intents.members and raises
-    # ClientException before issuing any request. That check is client-side, so it
-    # fires regardless of what the developer portal allows, and ClientException is a
-    # sibling of HTTPException -- neither _run() nor the Forbidden handlers below
-    # catch it. Intents are only ever transmitted in the Gateway IDENTIFY, so on a
-    # login-only client this flag never reaches Discord; the real privileged-intent
-    # check still happens server-side and surfaces as a 403.
+    # fetch_members() checks Intents.members client-side and raises ClientException before any
+    # request. The flag is never sent to Discord; the real check is server-side (403). Keep it.
     rest_intents = discord.Intents.none()
     rest_intents.members = True
     client = discord.Client(intents=rest_intents)
@@ -115,13 +109,13 @@ async def run_gateway_action(
 
 
 def _check_permission(ctx: click.Context) -> None:
-    from discli.security import is_command_allowed
+    from discli.security import invocation_allowed
 
     command_path = ctx.command_path.removeprefix("main ")
     if command_path.startswith("discli "):
         command_path = command_path[7:]
     profile = ctx.obj.get("profile")
-    if not is_command_allowed(command_path, profile_override=profile):
+    if not invocation_allowed(command_path, profile):
         raise click.ClickException(
             f"Command '{command_path}' is denied by the '{profile or 'active'}' permission profile. "
             "Run 'discli permission show' to see active profile."
@@ -139,22 +133,50 @@ def enforce_profile(ctx: click.Context) -> None:
     _check_permission(ctx)
 
 
+from discli.interact_engine import InteractError as InteractErrorType  # noqa: E402
+from discli.errors import (  # noqa: E402
+    NETWORK_MESSAGE,
+    TOKEN_MESSAGE,
+    SpecValidationError,
+    debug_enabled,
+    describe_unexpected,
+    explain_discord_error,
+    is_network_error,
+)
+
+
 def _run(ctx: click.Context, operation: Coroutine[Any, Any, Any]) -> Any:
+    """Run one Discord operation and turn any failure into a readable message."""
     try:
         return asyncio.run(operation)
-    except discord.LoginFailure:
-        raise click.ClickException("Invalid bot token.")
-    except discord.PrivilegedIntentsRequired:
+    except (click.ClickException, click.exceptions.Exit, click.Abort):
+        raise
+    except KeyboardInterrupt:
+        raise click.Abort()
+    except InteractErrorType as exc:
+        # Spec errors from `interact` are user input problems, not crashes.
+        raise click.ClickException(str(exc)) from exc
+    except SpecValidationError as exc:
+        # A bad spec value is user input, not a crash: the specific message
+        # (field, value, valid values) is what the user needs to see.
+        raise click.ClickException(str(exc)) from exc
+    except discord.LoginFailure as exc:
+        raise click.ClickException(TOKEN_MESSAGE) from exc
+    except discord.PrivilegedIntentsRequired as exc:
         raise click.ClickException(
             "Discord rejected a required privileged Gateway intent. Enable only the intent "
             "needed by this Gateway command in Developer Portal > Bot > Privileged Gateway Intents."
-        )
-    except discord.Forbidden as exc:
-        raise click.ClickException(f"Discord API permission denied: {exc}")
-    except discord.NotFound as exc:
-        raise click.ClickException(f"Discord resource not found: {exc}")
+        ) from exc
     except discord.HTTPException as exc:
-        raise click.ClickException(f"Discord API error: {exc}")
+        raise click.ClickException(explain_discord_error(exc)) from exc
+    except discord.ClientException as exc:
+        raise click.ClickException(str(exc) or "The Discord client could not complete this request.") from exc
+    except Exception as exc:
+        if debug_enabled():
+            raise
+        if is_network_error(exc):
+            raise click.ClickException(NETWORK_MESSAGE) from exc
+        raise click.ClickException(describe_unexpected(exc)) from exc
 
 
 def run_rest(ctx: click.Context, action: Action) -> Any:
@@ -177,5 +199,5 @@ def run_gateway(
     return _run(ctx, run_gateway_action(token, action, intents))
 
 
-# Backward compatibility for external imports. One-shot commands are REST by default.
+# Kept for external imports; one-shot commands use REST.
 run_discord = run_rest

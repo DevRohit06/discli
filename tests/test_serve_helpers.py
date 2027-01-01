@@ -16,7 +16,6 @@ import pytest
 from discli.commands.serve import make_stream_flush_loop, serialize_channels
 
 
-# ── serialize_channels ─────────────────────────────────────────────
 
 
 class _FakeText(discord.TextChannel):
@@ -81,7 +80,6 @@ def test_serialize_channels_empty_still_flags_visibility():
     assert payload["visible_only"] is True
 
 
-# ── make_stream_flush_loop ─────────────────────────────────────────
 
 
 def _run(coro):

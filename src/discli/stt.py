@@ -121,10 +121,8 @@ class DeepgramSTT:
         ) as ws:
             stop = asyncio.Event()
 
-            # Drain the audio_stream into a small inner queue so we can
-            # multiplex audio sends with periodic KeepAlive messages.
-            # Without KeepAlives Deepgram closes the connection with
-            # error 1011 after ~10s of silence.
+            # Drain audio into a queue so sends can interleave with KeepAlive messages. Without KeepAlives,
+            # Deepgram closes the connection after ~10s of silence (error 1011).
             inner: asyncio.Queue = asyncio.Queue(maxsize=500)
 
             async def _drain():
@@ -225,13 +223,11 @@ class OpenAISTT:
         *,
         sample_rate: int = 48000,
     ) -> AsyncIterator[TranscriptionResult]:
-        # Collect all audio chunks
         chunks: list[bytes] = []
         async for chunk in audio_stream:
             chunks.append(chunk)
         raw_audio = b"".join(chunks)
 
-        # Wrap in a WAV container
         buf = io.BytesIO()
         with wave.open(buf, "wb") as wf:
             wf.setnchannels(2)

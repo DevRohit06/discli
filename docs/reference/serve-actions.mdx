@@ -1552,12 +1552,15 @@ Create a scheduled event.
 |-------|----------|------|-------------|
 | `guild_id` | yes | string | Server ID |
 | `name` | yes | string | Event name |
-| `start_time` | yes | string | Start time (ISO 8601) |
-| `end_time` | no | string | End time (ISO 8601) |
+| `start_time` | yes | string | Start time (ISO 8601; no offset means UTC) |
+| `end_time` | no | string | End time (ISO 8601; no offset means UTC) |
 | `description` | no | string | Event description |
 | `channel_id` | no | string | Voice/stage channel ID |
 | `location` | no | string | External location |
 | `req_id` | no | string | Correlation ID |
+
+`privacy_level` is set automatically (guild-only — the only level Discord
+accepts for scheduled events); do not send it.
 
 ---
 

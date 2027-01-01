@@ -20,10 +20,10 @@ def listen_cmd(ctx, server, channel, events, ignore_bots):
         gateway_features_for_events,
         resolve_token,
     )
-    from discli.security import is_command_allowed
+    from discli.security import invocation_allowed
 
     profile = ctx.obj.get("profile")
-    if not is_command_allowed("listen", profile_override=profile):
+    if not invocation_allowed("listen", profile):
         raise click.ClickException(
             "Command 'listen' is denied by your permission profile."
         )
@@ -71,6 +71,12 @@ def listen_cmd(ctx, server, channel, events, ignore_bots):
             return
         mentions_bot = client.user in message.mentions if client.user else False
         attachments = [{"filename": a.filename, "url": a.url} for a in message.attachments]
+        # Forwarded text and files live in the snapshot; without this listeners see empty content.
+        from discli.utils import fetch_forwarded_copy
+
+        forwarded = await fetch_forwarded_copy(client, message.channel.id, message)
+        if forwarded is not None:
+            attachments = attachments + [{"filename": a["filename"], "url": a["url"]} for a in forwarded["attachments"]]
         data = {
             "event": "message",
             "server": message.guild.name if message.guild else "DM",
@@ -85,12 +91,16 @@ def listen_cmd(ctx, server, channel, events, ignore_bots):
             "mentions_bot": mentions_bot,
             "attachments": attachments,
             "reply_to": str(message.reference.message_id) if message.reference else None,
+            "forwarded": forwarded,
         }
         ts = data["timestamp"][:19].replace("T", " ")
         mention_tag = " @BOT" if mentions_bot else ""
         attach_tag = f" [{len(attachments)} file(s)]" if attachments else ""
         reply_tag = f" (reply to {data['reply_to']})" if data["reply_to"] else ""
-        plain = f"[{ts}] (msg:{data['message_id']}) {data['author']} (uid:{data['author_id']}) in #{data['channel']} (ch:{data['channel_id']}): {data['content']}{mention_tag}{attach_tag}{reply_tag}"
+        shown = data["content"]
+        if forwarded is not None:
+            shown = f"[forwarded] {forwarded['content'] or ''}".rstrip()
+        plain = f"[{ts}] (msg:{data['message_id']}) {data['author']} (uid:{data['author_id']}) in #{data['channel']} (ch:{data['channel_id']}): {shown}{mention_tag}{attach_tag}{reply_tag}"
         emit(data, plain)
 
     @client.event

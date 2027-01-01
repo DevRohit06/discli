@@ -54,7 +54,6 @@ def _guild_client(guild):
     return _client(fetch_guild=lambda self, gid: _coro(guild))
 
 
-# ── automod ────────────────────────────────────────────────────────
 
 
 def _fake_rule(name="no-links", rule_id=5, enabled=True):
@@ -213,7 +212,6 @@ def test_automod_unknown_rule(monkeypatch):
     assert "AutoMod rule not found" in result.output
 
 
-# ── onboarding ─────────────────────────────────────────────────────
 
 
 def test_onboarding_show(monkeypatch):
@@ -267,7 +265,6 @@ def test_onboarding_edit_sets_mode(monkeypatch):
     assert captured["enabled"] is True
 
 
-# ── server spec: diffing ───────────────────────────────────────────
 
 
 def _live(roles=None, channels=None, categories=None, name="Test"):
@@ -360,7 +357,6 @@ def test_summarise_counts_every_op():
     assert counts["create"] == 1 and counts["extra"] == 1 and counts["unchanged"] >= 1
 
 
-# ── server spec: file handling ─────────────────────────────────────
 
 
 def test_load_spec_rejects_a_future_version(tmp_path):
@@ -399,7 +395,6 @@ def test_permissions_reject_unknown_names():
     assert "Unknown permission" in str(exc.value)
 
 
-# ── server spec: apply ─────────────────────────────────────────────
 
 
 class _FakeChannelObj:
@@ -433,6 +428,8 @@ def _apply_guild(existing_channels=(), existing_roles=(), created=None):
         name = "Test"
         description = None
         verification_level = SimpleNamespace(name="medium")
+        default_notifications = SimpleNamespace(name="all_messages")
+        explicit_content_filter = SimpleNamespace(name="disabled")
 
         async def fetch_channels(self):
             return list(existing_channels)
@@ -553,7 +550,6 @@ def test_apply_rejects_an_overwrite_for_an_unknown_role(monkeypatch, tmp_path):
     assert "does not exist" in result.output
 
 
-# ── server export / diff commands ──────────────────────────────────
 
 
 def test_export_omits_everyone_and_managed_roles(monkeypatch):
@@ -572,6 +568,8 @@ def test_export_omits_everyone_and_managed_roles(monkeypatch):
         name = "Test"
         description = None
         verification_level = SimpleNamespace(name="medium")
+        default_notifications = SimpleNamespace(name="all_messages")
+        explicit_content_filter = SimpleNamespace(name="disabled")
 
         async def fetch_channels(self):
             return []
@@ -587,7 +585,6 @@ def test_export_omits_everyone_and_managed_roles(monkeypatch):
     assert spec["roles"][0]["permissions"] == ["send_messages"]
 
 
-# ── Components v2 ──────────────────────────────────────────────────
 
 
 def test_v2_text_block():
@@ -680,7 +677,6 @@ def test_dashboard_all_v2_pages_are_fine():
     assert definition.is_v2() is True
 
 
-# ── export: category resolution ────────────────────────────────────
 
 
 class _RestChannel(discord.TextChannel):
@@ -737,6 +733,8 @@ async def test_export_resolves_categories_without_the_guild_cache():
         name = "Test"
         description = None
         verification_level = SimpleNamespace(name="medium")
+        default_notifications = SimpleNamespace(name="all_messages")
+        explicit_content_filter = SimpleNamespace(name="disabled")
 
         async def fetch_channels(self):
             return [category, _RestChannel(10, "general", category_id=100),

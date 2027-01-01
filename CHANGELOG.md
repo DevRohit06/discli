@@ -6,6 +6,202 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions before 0.11.0 are documented in
 [GitHub Releases](https://github.com/DevRohit06/discli/releases).
 
+## [Unreleased]
+
+A gap-fill pass over the command tree: nine commands and flags that were
+reachable only through Discord's UI or not at all — plus fixes for three
+bugs found by running the previous release against a live server.
+
+### Added
+
+- **`discli sticker list | upload | delete`** — server stickers. Upload checks
+  the 512 KB limit and the 2–30 character name before the request is sent.
+- **`discli member search <server> <query>`** — search by username or nickname
+  through Discord's member search endpoint, which works without the Server
+  Members privileged intent.
+- **`discli member bulk-ban <server> <user_ids...>`** — ban up to 200 users in
+  one request, including users who are not in the server. Message deletion
+  defaults to 0 days (`--delete-days 0-7`).
+- **`discli member prune <server> --days N [--dry-run]`** — kick members inactive
+  for 1–30 days. `--dry-run` reports the count without changing anything.
+- **`discli message forward <source> <message_id> <destination>`** — forward a
+  message to another channel.
+- **`discli channel clone <channel> [--name] [--category]`** — copy a channel's
+  settings and permission overwrites into a new channel. The copy goes through
+  the HTTP layer directly because `GuildChannel.clone()` needs the Gateway guild
+  cache, which one-shot sessions do not have.
+- **`member info`** now shows `guild_tag` when a member displays a server tag.
+- **`discli soundboard list | upload | delete | play`** — soundboard sounds.
+  Upload checks the 512 KB limit and extension locally; `play` needs the bot to
+  already be connected to the voice channel.
+- **`discli server widget show | settings | edit`** — the public widget data and
+  its enabled/invite-channel settings.
+- **`discli event subscribers <server> <event_id>`** — users interested in a
+  scheduled event.
+- **`discli voice set-status <channel> <text>`** — sets a voice channel's status
+  line (≤500 characters, `--clear` removes it). Complements the read-only
+  `voice status`.
+- **`discli bot whoami`** — the bot's user, its servers, and its permission
+  bitfields. **`discli bot identity set`** changes the avatar and/or the bot's
+  nickname in one server.
+- **`discli invite create --role <role>`** — roles granted to users who join
+  through the invite (repeatable). Sent as `role_ids`.
+- **`discli message forward --only attachments|embed`** — forwards only the chosen
+  attachments (`--attachment-id`) or embeds (`--embed-index`) as a snapshot.
+
+- **`discli channel move <channel> <category>`** — move a channel into a <channel> <category>`** — move a channel into a
+  category, or out of one with `none`. `--sync-permissions` copies the
+  destination category's overwrites onto the channel; on a one-shot REST
+  session discord.py's own `sync_permissions` path silently does nothing
+  (the guild channel cache is empty), so discli copies them explicitly.
+- **`discli channel set-user-limit <channel> <limit>`** — user cap for a
+  voice (1–99) or stage (up to 10000) channel; `0` clears it. Text channels
+  are rejected before the API sees them.
+- **`discli role move <server> <role> <position>`** — reorder a role in the
+  hierarchy instead of dragging it in Discord's UI.
+- **`discli role sync <server> <source> <target>`** — copy one role's
+  permissions onto another (permissions only; name, color, hoist, and
+  mentionable are untouched).
+- **`discli member list --roles`** — attach each member's roles and sort the
+  list by role hierarchy. Reads the raw role ids from the member payload
+  because `fetch_roles()` does not fill the guild's role cache.
+- **`discli message bulk-send <channel> <text> ...`** — send several messages
+  in order, with `--delay` (default 0.5s) between them to stay inside
+  Discord's 5-per-5-seconds-per-channel limit.
+- **`discli audit search [QUERY]`** — search the local `~/.discli/audit.log`
+  by text, `--command`, or `--user`. Discord's own server audit log remains
+  `discli server audit-log`.
+- **`discli webhook edit <channel> <webhook>`** — change a webhook's name
+  and/or avatar (`--avatar` takes an image path).
+- **`discli event edit <server> <event_id>`** — edit a scheduled event's
+  name, description, times, location/channel, or status; only the options
+  passed are changed.
+
+### Fixed
+
+- **Errors are plain sentences, not raw codes or tracebacks.** Discord error codes map to
+  messages such as "That channel does not exist" or "The bot does not have the permission for
+  this action", with the rejected field for validation errors (50035). Unknown codes fall back
+  to a message based on the HTTP status.
+- **No traceback in normal use.** A network failure prints "Could not reach Discord". Any
+  unexpected error prints one line and a hint. Set `DISCLI_DEBUG=1` to see the full traceback.
+- **`--yes`, `--json`, `--token`, and `--profile` placed after the command** now say where the
+  option belongs, instead of "No such option".
+- **A damaged `~/.discli/config.json` no longer blocks every command.** It is ignored with a
+  warning, and `config set` refuses to overwrite it, so the rest of the file is kept.
+- **`audit show` skips damaged lines** instead of failing.
+- **`serve` JSON error events and `setup` token checks** use the same plain messages.
+
+- **`interact` spec errors** (bad JSON, missing fields, mixed dashboard layouts, zero
+  workflow steps) print a clean error instead of a Python traceback.
+- **`interact dashboard delete` no longer reports success for unknown IDs.** It finds the
+  dashboard's message by its `dash:<id>:` controls in the channel; if none is found it fails.
+- **`role move` reports the position Discord actually used**, read back after the move.
+- **`server onboarding edit` prints the values it set**, not only the field names.
+- **`server widget show`** distinguishes "enabled, not published yet" from "disabled" by
+  checking the private widget settings.
+- **`channel set-permissions`** accepts the `view_channel` alias of `read_messages`.
+- **`-h` works as `--help`** on every command.
+- **Output is line-buffered** on stdout, so `listen`, `serve`, and `schedule run` lines
+  reach pipes and files as they happen.
+- **`webhook create`** warns on stderr that the returned URL is a credential.
+- **`automod edit` help** lists what it cannot change (action, alert channel, timeout, enabled state).
+- **`permission set` help** explains how to restore full access from a restricted profile.
+- **`setup` hint** now shows the working form, `discli --json doctor`.
+
+- **Security: `discli serve` ignored the permission profile.** Every stdin action ran
+  without a profile check, so `chat` could delete messages and create channels through
+  `serve` even though it denied them directly. Each action now maps to a command and is
+  checked; destructive actions need `serve --yes`; unmapped actions are refused under
+  restricted profiles.
+- **Security: `--profile` and `DISCLI_PROFILE` could widen the stored profile**, so
+  `discli --profile full ...` got past a restricted profile. A per-invocation profile can
+  now only narrow the stored one.
+- **Security: `config show --json` printed the full bot token.** It now masks the token
+  as the plain view does.
+- **Security: `role assign` could hand out administrator roles** under `moderation` and
+  `chat`. Roles with administration or moderation permissions are refused outside `full`.
+- **Destructive commands without confirmation:** `interact dashboard delete` and
+  `audit clear` now ask first. `audit clear` also records itself in the fresh log.
+- **Audit log coverage:** every confirmed destructive command is written to the audit
+  log, not just the few that logged by hand.
+- **`chat` profile:** `message delete`, `message bulk-delete`, and `message bulk-send` are
+  no longer granted through the bare `message` prefix; the subcommands are listed.
+- **Local commands skipped the profile check:** `audit show`, `audit search`, `config show`,
+  `doctor`, `schedule list`, `permission show`, and `permission profiles` now enforce it.
+- **Scheduled actions refuse `--yes` at run time too**, so entries saved before the
+  add-time check cannot run destructive commands unattended.
+- **`message forward --only`** reads the copy from the message snapshot. A forward's
+  own `content` is empty on Discord, so the copy check could not see it. An empty copy
+  now reports a Message Content intent hint.
+- **Forwarded copies in readers.** `listen`, `message search`, and `message get` include
+  copied text and attachments; before, forwards looked empty.
+- **Scheduled actions reject `--yes`**, so a recurring destructive command cannot run unattended.
+- **`chat` profile denies `message forward`**, so content cannot be copied from private
+  channels into public ones.
+- **`channel clone --category`** takes the target category's permissions, as
+  `channel move --sync-permissions` does, instead of keeping the source's overwrites.
+- **`invite create --role`** refuses roles with administrator, management, or moderation
+  permissions, since a non-expiring invite would grant them to anyone with the link.
+
+- **`channel clone` and `invite create --role`** crashed on channels resolved over
+  REST (`'TextChannel' object has no attribute 'guild_id'`). Both now read the raw
+  channel payload from `GET /channels/{id}`, which always includes `guild_id`.
+- **`message forward --only`** crashed on REST-fetched messages. The command now
+  reads the raw message payload, and the reference carries the source guild ID.
+- **`message forward --no-fail` removed.** A forward snapshots the original message
+  when it is sent, so a deleted original cannot be forwarded and the flag could
+  not help. A deleted source now gives a clear error.
+- **`voice set-status --clear`** no longer requires a dummy TEXT argument.
+- **`message forward --only`** reported success with an empty message in the
+  report. Discord keeps a forward's content in `message_snapshots`, not the
+  top-level `content`/`attachments`/`embeds`, which the earlier check read.
+  The command now reads the copy from the snapshot and fails if the selected
+  attachments or embeds are missing from it. **`message get`** shows the copied
+  content of a forwarded message.
+- **`server widget show`** explains that the widget is disabled (50004) and how to
+  enable it. **`soundboard play`** explains that the bot must be in the voice
+  channel (50168).
+
+- **`discli event create` no longer fails with Discord error 400 (50035).**
+  Discord requires `privacy_level` on scheduled-event creation and discli
+  never sent it, so every attempt was rejected before anything was created.
+  Events are now created guild-only — the only level Discord accepts for
+  scheduled events, and the only member `discord.PrivacyLevel` carries in
+  discord.py 2.7.1.
+
+- **`discli event create/edit` accept offset-less timestamps.** discord.py
+  raises "start_time must be an aware datetime" before anything is sent,
+  while discli's help and docs show examples without an offset. A bare
+  timestamp is now treated as UTC (the same default `schedule --tz` uses);
+  the JSONL `event_create` action in `discli serve` gets the same
+  treatment.
+
+- **`discli emoji rename` reports success instead of crashing.** discord.py's
+  `Emoji.edit()` rebuilds its return value through the Gateway guild cache,
+  which is empty on a one-shot REST session — the rename succeeded
+  server-side and then the reconstruction raised `AttributeError`, so the
+  command reported failure for a change that had landed. The command now
+  calls the HTTP layer directly and reports the new name.
+
+- **`discli voice where` no longer crashes with `AttributeError`.**
+  `guild.voice_states` was removed in discord.py 2.x; the voice-state cache
+  lives in `guild._voice_states`, populated under the voice-states intent
+  this command already requests. The JSONL `voice_where` action in
+  `discli serve` carried the same defect and is fixed too.
+
+### Documentation
+
+- **`docs/reference/cli-commands.mdx`** now documents every command in the CLI, including the
+  AutoMod, bot identity, emoji, interact, invite, schedule, setup, soundboard, sticker, and
+  voice commands, and the message, member, channel, and server commands added since 0.11.0.
+  Sections are generated from the Click definitions, so arguments and options match the code.
+- **`skills/discord-moderation`** covers the bulk moderation commands and the privilege limits
+  on roles and invites.
+- **`skills/discord-bot`** explains that `serve` checks every action against the permission
+  profile and requires `serve --yes` for destructive actions.
+
+
 ## [0.11.0] - 2026-08-25
 
 A survey of discord.py 2.7.1 found roughly twenty guild-management APIs that

@@ -13,9 +13,6 @@ def interact_group():
     """Interactive components — modals, workflows, dashboards."""
 
 
-# ---------------------------------------------------------------------------
-# interact modal
-# ---------------------------------------------------------------------------
 
 
 @interact_group.command("modal")
@@ -38,7 +35,6 @@ def interact_modal(ctx, title, fields, channel, server):
 
             ch = await resolve_channel(client, channel)
 
-            # Parse field specs
             parsed_fields = []
             for spec in fields:
                 parts = spec.split(":")
@@ -60,7 +56,6 @@ def interact_modal(ctx, title, fields, channel, server):
                 fields=parsed_fields,
             )
 
-            # Create a view with a button that triggers the modal
             view = discord.ui.View(timeout=None)
             btn = discord.ui.Button(
                 label=title,
@@ -95,9 +90,6 @@ def interact_modal(ctx, title, fields, channel, server):
     run_rest(ctx, action)
 
 
-# ---------------------------------------------------------------------------
-# interact workflow
-# ---------------------------------------------------------------------------
 
 
 @interact_group.group("workflow")
@@ -121,8 +113,7 @@ def workflow_start(ctx, definition_file, channel, user_id):
                 WorkflowStep,
             )
 
-            with open(definition_file, "r", encoding="utf-8") as fh:
-                raw = json.load(fh)
+            raw = _load_spec(definition_file, top=("workflow_id",), items=("steps", ("step_id", "step_type")))
 
             steps = [
                 WorkflowStep(
@@ -157,9 +148,33 @@ def workflow_start(ctx, definition_file, channel, user_id):
     run_rest(ctx, action)
 
 
-# ---------------------------------------------------------------------------
-# interact dashboard
-# ---------------------------------------------------------------------------
+def _load_spec(path, *, top=(), items=None):
+    """Read an interact spec file, turning bad JSON or missing fields into clean errors.
+
+    Previously a missing key or malformed file surfaced as a raw traceback.
+    `items` is (list_key, required_keys) for the entries inside that list.
+    """
+    from discli.interact_engine import InteractError
+
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise InteractError(f"Could not read spec file {path}: {exc}")
+    if not isinstance(raw, dict):
+        raise InteractError(f"Spec file {path} must contain a JSON object.")
+    missing = [k for k in top if k not in raw]
+    if missing:
+        raise InteractError(f"Spec file {path} is missing: {', '.join(missing)}")
+    if items is not None:
+        list_key, required = items
+        for index, entry in enumerate(raw.get(list_key, [])):
+            absent = [k for k in required if not isinstance(entry, dict) or k not in entry]
+            if absent:
+                raise InteractError(f"{list_key}[{index}] in {path} is missing: {', '.join(absent)}")
+    return raw
+
+
 
 
 @interact_group.group("dashboard")
@@ -182,8 +197,7 @@ def dashboard_create(ctx, spec_file, channel):
                 DashboardPage,
             )
 
-            with open(spec_file, "r", encoding="utf-8") as fh:
-                raw = json.load(fh)
+            raw = _load_spec(spec_file, top=("dashboard_id",))
 
             pages = [
                 DashboardPage(
@@ -222,6 +236,9 @@ def dashboard_create(ctx, spec_file, channel):
 @click.pass_context
 def dashboard_delete(ctx, dashboard_id, channel):
     """Delete a dashboard by ID."""
+    from discli.security import confirm_destructive
+
+    confirm_destructive("interact dashboard delete", f"dashboard {dashboard_id}")
 
     def action(client):
         async def _action(client):

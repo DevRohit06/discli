@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "server": {
+    "name": "أصدقاء",
+    "description": "Friends server",
+    "verification_level": "LOW"
+  },
+  "roles": [
+    {
+      "name": "moderator",
+      "color": "00adef",
+      "hoist": true,
+      "mentionable": false,
+      "permissions": ["moderate_members", "kick_members", "ban_members"]
+    },
+    {
+      "name": "vip",
+      "color": "e74c3c",
+      "hoist": true,
+      "mentionable": true,
+      "permissions": ["add_reactions"]
+    }
+  ],
+  "categories": [
+    {
+      "name": "General"
+    },
+    {
+      "name": "Voice"
+    },
+    {
+      "name": "Staff"
+    }
+  ],
+  "channels": [
+    {
+      "name": "general",
+      "type": "text",
+      "category": "General",
+      "topic": "Chat",
+      "slowmode": 0,
+      "nsfw": false,
+      "overwrites": []
+    },
+    {
+      "name": "announcements",
+      "type": "text",
+      "category": "General",
+      "topic": null,
+      "slowmode": 0,
+      "nsfw": false,
+      "overwrites": []
+    },
+    {
+      "name": "Lounge",
+      "type": "voice",
+      "category": "Voice",
+      "topic": null,
+      "slowmode": 0,
+      "nsfw": false,
+      "overwrites": []
+    },
+    {
+      "name": "AFK",
+      "type": "voice",
+      "category": "Voice",
+      "topic": null,
+      "slowmode": 0,
+      "nsfw": false,
+      "overwrites": []
+    },
+    {
+      "name": "logs",
+      "type": "text",
+      "category": "Staff",
+      "topic": "Audit",
+      "slowmode": 0,
+      "nsfw": false,
+      "overwrites": []
+    }
+  ]
+}

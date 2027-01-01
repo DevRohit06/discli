@@ -210,8 +210,7 @@ class AudioPlayer:
     def stop(self) -> None:
         """Stop current playback. Does NOT stop listening on VoiceRecvClient."""
         if self._vc.is_playing():
-            # VoiceRecvClient.stop() would kill listening too; prefer
-            # stop_playing() when available.
+            # VoiceRecvClient.stop() would also stop listening, so prefer stop_playing().
             stop_playing = getattr(self._vc, "stop_playing", None)
             if callable(stop_playing):
                 stop_playing()
@@ -265,8 +264,7 @@ class AudioListener:
     ) -> None:
         self._vc = voice_client
         self._stt = stt
-        # vad_threshold/silence_duration_ms retained for API compat — currently
-        # unused since we delegate VAD to the streaming STT provider.
+        # vad_threshold and silence_duration_ms are kept for API compatibility and unused: STT providers do VAD.
         self._vad_threshold = vad_threshold
         self._silence_duration_ms = silence_duration_ms
         self._on_transcription = on_transcription
@@ -303,9 +301,8 @@ class AudioListener:
                 flush=True,
             )
 
-        # `audioop` is in stdlib through 3.12 and provided by audioop-lts on 3.13+
-        # (declared in the [voice] extra). Native C, ~100× faster than the
-        # pure-Python loop this replaced.
+        # audioop is stdlib through 3.12 and comes from audioop-lts on 3.13+. Native C, about 100x faster
+        # than the pure-Python loop it replaced.
         import audioop
 
         self._loop = asyncio.get_running_loop()
@@ -313,9 +310,7 @@ class AudioListener:
         enqueue = self._enqueue
         packet_counts: dict[int, int] = {}
 
-        # Subclass AudioSink directly. voice_recv.BasicSink(callback) hits an
-        # upstream issue where the callback stops firing after the first packet
-        # or two, which presents as "the bot can't hear anything".
+        # Subclass AudioSink: voice_recv.BasicSink stops firing its callback after a packet or two, so the bot looks deaf.
         outer = self
 
         class _PCMSink(voice_recv.AudioSink):
@@ -326,9 +321,7 @@ class AudioListener:
                 return False
 
             def write(self, user, data) -> None:
-                # PacketRouter.run() wraps this call in try/except/finally and
-                # tears the reader down on ANY exception — swallow so one bad
-                # packet can't kill the whole listening session.
+                # PacketRouter tears the reader down on any exception. Swallow errors here so one bad packet cannot end the session.
                 try:
                     if not outer._running:
                         return
@@ -434,8 +427,7 @@ class AudioListener:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            # Deepgram's ApiError sometimes has empty repr — pull every
-            # attribute we can find so the cause is visible.
+            # Deepgram's ApiError sometimes has an empty repr; collect its attributes so the cause is visible.
             attrs = {
                 k: getattr(exc, k, None)
                 for k in ("status_code", "body", "headers", "message", "args")
@@ -482,7 +474,6 @@ class VoiceEngine:
         self._stt: STTProvider | None = None
         self._event_handler: Callable[[dict[str, Any]], None] | None = None
 
-    # ------------------------------------------------------------------ events
 
     def set_event_handler(self, handler: Callable[[dict[str, Any]], None]) -> None:
         self._event_handler = handler
@@ -491,13 +482,11 @@ class VoiceEngine:
         if self._event_handler is not None:
             self._event_handler(event)
 
-    # ------------------------------------------------------------------ config
 
     def update_config(self, updates: dict[str, Any]) -> None:
         """Merge partial config updates."""
         self.config.update(updates)
 
-    # --------------------------------------------------------------- connections
 
     def get_connection(self, guild_id: int) -> discord.VoiceClient:
         """Return the VoiceClient for a guild, or raise VoiceError."""
@@ -556,7 +545,6 @@ class VoiceEngine:
         await vc.move_to(channel)
         self._emit({"event": "voice_connected", "guild_id": guild_id, "channel_id": channel.id})
 
-    # ----------------------------------------------------------------- playback
 
     def _get_player(self, guild_id: int) -> AudioPlayer:
         player = self._players.get(guild_id)
@@ -578,7 +566,7 @@ class VoiceEngine:
 
         tts_voice = voice or self.config.get("tts_voice", "default")
         chunks: list[bytes] = []
-        # synthesize is an async generator; iterate it directly (do NOT await).
+        # synthesize() is an async generator: iterate it, do not await it.
         async for chunk in self._tts.synthesize(text, voice=tts_voice, speed=speed):
             chunks.append(chunk)
         pcm_data = b"".join(chunks)
@@ -605,12 +593,11 @@ class VoiceEngine:
     def resume(self, guild_id: int) -> None:
         self._get_player(guild_id).resume()
 
-    # ---------------------------------------------------------------- listening
 
     async def listen_start(self, guild_id: int) -> None:
         """Start listening in a guild's voice channel."""
         if guild_id in self._listeners:
-            return  # already listening
+            return
 
         if self._stt is None:
             self._stt = get_stt_provider(self.config["stt_provider"])
@@ -618,8 +605,7 @@ class VoiceEngine:
         vc = self.get_connection(guild_id)
 
         def on_transcription(user_id: str, result: TranscriptionResult) -> None:
-            # Only surface finalized transcripts — interim partials cause
-            # duplicate downstream handling (LLM replies per chunk, etc.).
+            # Only finalized transcripts: interim partials would trigger duplicate replies downstream.
             if not result.is_final:
                 return
             vc = self.connections.get(guild_id)
@@ -652,7 +638,6 @@ class VoiceEngine:
         if listener is not None:
             listener.stop()
 
-    # ------------------------------------------------------------------- status
 
     def status(self) -> list[dict[str, Any]]:
         """Return a list of connection status dicts."""
@@ -668,7 +653,6 @@ class VoiceEngine:
             )
         return result
 
-    # -------------------------------------------------------------------- close
 
     async def close(self) -> None:
         """Disconnect all connections and clean up providers."""

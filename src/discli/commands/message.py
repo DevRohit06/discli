@@ -1,8 +1,17 @@
+import asyncio
+
 import click
 import discord
 
 from discli.client import run_rest
-from discli.utils import output, resolve_channel
+from discli.utils import (
+    MESSAGE_CONTENT_HINT,
+    fetch_forwarded_copy,
+    output,
+    resolve_channel,
+    searchable_forward_text,
+    snapshot_from_raw,
+)
 
 
 @click.group("message")
@@ -245,6 +254,136 @@ def message_delete(ctx, channel, message_id):
     run_rest(ctx, action)
 
 
+# Discord forwards only DEFAULT, REPLY, CHAT_INPUT_COMMAND, and CONTEXT_MENU_COMMAND messages.
+FORWARDABLE_TYPES = {0, 19, 20, 23}
+
+
+@message_group.command("forward")
+@click.argument("source_channel")
+@click.argument("message_id")
+@click.argument("destination_channel")
+@click.option(
+    "--only",
+    "only",
+    multiple=True,
+    type=click.Choice(["attachments", "embed"]),
+    help="Forward only attachments or only embeds (repeatable). Omit to forward everything.",
+)
+@click.option("--attachment-id", "attachment_ids", multiple=True, help="With --only attachments: forward just this attachment (repeatable).")
+@click.option("--embed-index", "embed_indices", multiple=True, type=int, help="With --only embed: forward just the embed at this index, 0-based (repeatable).")
+@click.pass_context
+def message_forward(ctx, source_channel, message_id, destination_channel, only, attachment_ids, embed_indices):
+    """Forward a message to another channel.
+
+    Forwards show the original message's content and author, and link back to it.
+    Discord snapshots the original when the forward is sent, so the original
+    must still exist. With --only, Discord copies just the chosen attachments
+    and/or embeds. Polls, calls, and activities cannot be forwarded.
+    """
+    wants_attachments = "attachments" in only
+    wants_embeds = "embed" in only
+    if attachment_ids and not wants_attachments:
+        raise click.ClickException("--attachment-id needs --only attachments.")
+    if embed_indices and not wants_embeds:
+        raise click.ClickException("--embed-index needs --only embed.")
+
+    def action(client):
+        async def _action(client):
+            from discord.http import Route
+
+            from discli.utils import fetch_raw_channel, fetch_raw_message
+
+            src = await resolve_channel(client, source_channel)
+            dest = await resolve_channel(client, destination_channel)
+            src_raw = await fetch_raw_channel(client, src.id)
+            try:
+                msg_raw = await fetch_raw_message(client, src.id, int(message_id))
+            except discord.NotFound:
+                raise click.ClickException(
+                    f"Message {message_id} not found in {source_channel}. It may have been deleted; "
+                    "Discord snapshots the original when forwarding, so it must still exist."
+                )
+            if msg_raw.get("type") not in FORWARDABLE_TYPES or msg_raw.get("poll") or msg_raw.get("call"):
+                raise click.ClickException("This message type cannot be forwarded.")
+
+            if not only:
+                reference = {
+                    "type": 1,
+                    "message_id": str(msg_raw["id"]),
+                    "channel_id": str(src.id),
+                    "guild_id": str(src_raw["guild_id"]),
+                }
+                raw = await client.http.request(
+                    Route("POST", "/channels/{channel_id}/messages", channel_id=dest.id),
+                    json={"message_reference": reference},
+                    reason=None,
+                )
+                data = {
+                    "id": str(raw["id"]),
+                    "source_message_id": str(msg_raw["id"]),
+                    "source_channel_id": str(src.id),
+                    "destination_channel_id": str(dest.id),
+                    "jump_url": f"https://discord.com/channels/{src_raw['guild_id']}/{src.id}/{raw['id']}",
+                }
+                output(ctx, data, plain_text=f"Forwarded message {msg_raw['id']} to {destination_channel} (new ID: {raw['id']})")
+                return
+
+            # Selecting nothing in a category means "all of that category".
+            forward_only = {}
+            if wants_attachments:
+                available = {str(a["id"]) for a in msg_raw.get("attachments", [])}
+                chosen = [str(i) for i in attachment_ids] or sorted(available)
+                unknown = set(chosen) - available
+                if unknown:
+                    raise click.ClickException(f"Attachment not on that message: {', '.join(sorted(unknown))}")
+                forward_only["attachment_ids"] = chosen
+            if wants_embeds:
+                count = len(msg_raw.get("embeds", []))
+                chosen_embeds = list(embed_indices) or list(range(count))
+                bad = [i for i in chosen_embeds if not 0 <= i < count]
+                if bad:
+                    raise click.ClickException(f"Embed index out of range (message has {count}): {bad}")
+                forward_only["embed_indices"] = chosen_embeds
+
+            # discord.py's forward() cannot send forward_only, so post the reference via HTTP.
+            reference = {
+                "type": 1,
+                "message_id": str(msg_raw["id"]),
+                "channel_id": str(src.id),
+                "guild_id": str(src_raw["guild_id"]),
+                "forward_only": forward_only,
+            }
+            raw = await client.http.request(
+                Route("POST", "/channels/{channel_id}/messages", channel_id=dest.id),
+                json={"message_reference": reference},
+                reason=None,
+            )
+            # Verify the copy: a forward's content sits in message_snapshots, so an empty copy would look like success.
+            snapshot = snapshot_from_raw(raw)
+            want_att = len(forward_only.get("attachment_ids", []))
+            want_emb = len(forward_only.get("embed_indices", []))
+            got_att = len(snapshot["attachments"]) if snapshot else 0
+            got_emb = len(snapshot["embeds"]) if snapshot else 0
+            data = {
+                "id": str(raw["id"]),
+                "source_message_id": str(msg_raw["id"]),
+                "source_channel_id": str(src.id),
+                "destination_channel_id": str(dest.id),
+                "forward_only": forward_only,
+                "forwarded": snapshot,
+            }
+            if got_att < want_att or got_emb < want_emb:
+                raise click.ClickException(
+                    f"Forward {raw['id']} was created, but Discord's copy has "
+                    f"{got_att}/{want_att} selected attachment(s) and {got_emb}/{want_emb} selected embed(s). "
+                    "The selection did not reach the copy. " + MESSAGE_CONTENT_HINT
+                )
+            output(ctx, data, plain_text=f"Forwarded selected content of message {msg_raw['id']} (new ID: {raw['id']})")
+        return _action(client)
+
+    run_rest(ctx, action)
+
+
 @message_group.command("get")
 @click.argument("channel")
 @click.argument("message_id")
@@ -276,6 +415,16 @@ def message_get(ctx, channel, message_id):
                 plain_lines.append(f"Attachments: {', '.join(a['filename'] for a in data['attachments'])}")
             if data["reply_to"]:
                 plain_lines.append(f"Reply to: {data['reply_to']}")
+            snapshot = await fetch_forwarded_copy(client, ch.id, msg)
+            if snapshot is not None:
+                data["forwarded"] = snapshot
+                plain_lines.append(
+                    f"Forwarded copy: {snapshot['content'] or '(no text)'}"
+                    + (f" [{len(snapshot['attachments'])} attachment(s)]" if snapshot["attachments"] else "")
+                    + (f" [{len(snapshot['embeds'])} embed(s)]" if snapshot["embeds"] else "")
+                )
+                if not (snapshot["content"] or snapshot["attachments"] or snapshot["embeds"]):
+                    plain_lines.append(f"Note: {MESSAGE_CONTENT_HINT}")
             output(ctx, data, plain_text="\n".join(plain_lines))
         return _action(client)
 
@@ -351,7 +500,8 @@ def message_search(ctx, channel, query, limit, scan, author, before, after):
                     ]))
                     for e in embeds
                 )
-                searchable = (msg.content + " " + embed_text).lower()
+                forwarded_text = searchable_forward_text(await fetch_forwarded_copy(client, ch.id, msg))
+                searchable = (msg.content + " " + embed_text + " " + forwarded_text).lower()
                 if query_lower not in searchable:
                     continue
                 if author and author.lower() not in str(msg.author).lower():
@@ -418,6 +568,46 @@ def message_bulk_delete(ctx, channel, message_ids):
             await ch.delete_messages(messages)
             audit_log("message bulk-delete", {"channel": channel, "count": len(messages)})
             output(ctx, {"deleted": len(messages)}, plain_text=f"Deleted {len(messages)} messages")
+        return _action(client)
+
+    run_rest(ctx, action)
+
+
+@message_group.command("bulk-send")
+@click.argument("channel")
+@click.argument("messages", nargs=-1, required=True)
+@click.option(
+    "--delay",
+    default=0.5,
+    type=float,
+    help="Seconds to wait between messages (Discord allows 5 per 5 seconds per channel).",
+)
+@click.pass_context
+def message_bulk_send(ctx, channel, messages, delay):
+    """Send several messages to a channel in order.
+
+    Each argument is one message: `discli message bulk-send "#general" "one" "two"`.
+    """
+    if delay < 0:
+        raise click.ClickException("--delay must be >= 0.")
+
+    def action(client):
+        async def _action(client):
+            ch = await resolve_channel(client, channel)
+            sent = []
+            for index, text in enumerate(messages):
+                msg = await ch.send(content=text)
+                sent.append({
+                    "id": str(msg.id),
+                    "content": msg.content,
+                    "jump_url": msg.jump_url,
+                })
+                if delay and index < len(messages) - 1:
+                    await asyncio.sleep(delay)
+            data = {"channel": ch.name, "channel_id": str(ch.id), "count": len(sent), "messages": sent}
+            plain_lines = [f"Sent {m['id']}: {m['content']}" for m in sent]
+            plain_lines.append(f"Sent {len(sent)} message(s) to #{ch.name}")
+            output(ctx, data, plain_text="\n".join(plain_lines))
         return _action(client)
 
     run_rest(ctx, action)
@@ -499,10 +689,8 @@ def message_pins(ctx, channel, limit):
     run_rest(ctx, action)
 
 
-# Discord opened GET /guilds/{id}/messages/search to bots on 2026-03-19, but
-# discord.py 2.7.1 does not wrap it -- there is no Guild.search() to call. Going
-# through discord.http.Route keeps the request inside discord.py's rate limiter
-# and auth handling, unlike a hand-rolled aiohttp call would.
+# discord.py 2.7.1 does not wrap GET /guilds/{id}/messages/search (opened to bots 2026-03-19).
+# Route keeps the request inside discord.py's rate limiter and auth.
 SEARCH_HAS_CHOICES = ["link", "embed", "file", "image", "video", "sound", "sticker", "poll"]
 SEARCH_MAX_LIMIT = 25
 SEARCH_MAX_OFFSET = 9975
@@ -573,8 +761,7 @@ def message_search_server(
                     member = await resolve_member(guild, value)
                     return str(member.id)
 
-            # Repeated keys rather than a dict: Discord expects array params
-            # as ?author_id=1&author_id=2.
+            # Repeated keys, not a dict: Discord expects author_id=1&author_id=2.
             params: list[tuple[str, str]] = []
             if query:
                 params.append(("content", query))
@@ -614,10 +801,7 @@ def message_search_server(
             route = Route("GET", "/guilds/{guild_id}/messages/search", guild_id=guild.id)
             payload = await client.http.request(route, params=params)
 
-            # A 202 means the index is still building. discord.py hands back
-            # 2xx bodies as-is, so the tell is a response with no "messages"
-            # key. Reporting that as "no results" would be a wrong answer
-            # rather than a slow one.
+            # 202 means the index is still building; a response without a "messages" key is not an empty result.
             groups = (payload or {}).get("messages")
             if groups is None:
                 raise click.ClickException(
@@ -630,8 +814,7 @@ def message_search_server(
             for group in groups:
                 if not group:
                     continue
-                # Each group is the hit plus surrounding context; the hit is
-                # flagged, but fall back to the first entry if it is not.
+                # The hit is flagged; fall back to the first entry if none is.
                 raw = next((m for m in group if m.get("hit")), group[0])
                 author = raw.get("author") or {}
                 channel_id = raw.get("channel_id")

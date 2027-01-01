@@ -50,7 +50,6 @@ def main():
             message_id = event["message_id"]
             server = event.get("server", "")
 
-            # Check for banned words
             found = [w for w in BANNED_WORDS if w in content]
             if not found:
                 continue
@@ -60,7 +59,6 @@ def main():
 
             print(f"Violation #{count} by {author}: {found}")
 
-            # Delete the message
             run_discli("message", "delete", channel_id, message_id)
 
             if count >= WARN_THRESHOLD:
@@ -72,7 +70,6 @@ def main():
                 print(f"Kicked {author}")
                 del violations[author_id]
             else:
-                # Warn
                 remaining = WARN_THRESHOLD - count
                 run_discli("message", "send", channel_id,
                            f"{author}, your message was removed. "

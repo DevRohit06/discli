@@ -62,7 +62,6 @@ def main():
             if event.get("mentions_bot") and channel_id not in active_threads:
                 print(f"New support request from {author}: {content}")
 
-                # Create a thread
                 thread = run_discli(
                     "thread", "create", channel_id, message_id,
                     f"Support - {author}"
@@ -71,7 +70,6 @@ def main():
                     thread_id = thread["id"]
                     active_threads.add(thread_id)
 
-                    # Reply in the thread
                     response = get_ai_response(content)
                     run_discli("thread", "send", thread_id, response)
                     print(f"Created thread {thread_id}, replied.")

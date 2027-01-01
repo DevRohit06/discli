@@ -260,9 +260,7 @@ def _tts_section() -> Section:
     )
 
 
-# Permissions Discord carved out of broader ones. A bot invited before the
-# split carries the old bit but not the new one, so it silently loses a
-# capability it used to have -- an invite-link problem no local check can see.
+# Permissions Discord split out of broader ones. A bot invited before the split keeps only the old bit.
 # (new bit, bit that used to grant it, enforced from, what breaks without it)
 PERMISSION_SPLITS = [
     ("pin_messages", "manage_messages", "2026-01", "message pin, message unpin"),
@@ -271,8 +269,7 @@ PERMISSION_SPLITS = [
     ("create_events", "manage_events", "2026-02-23", "event create"),
 ]
 
-# Guild permissions discli commands actually depend on, mapped to the commands
-# that need them. Used for the informational grant summary.
+# Guild permissions discli commands use, and the commands that need each.
 DISCLI_PERMISSIONS = {
     "view_channel": "channel list, message list",
     "read_message_history": "message history, message search",
@@ -384,8 +381,7 @@ def _permission_checks(server: str) -> list[Check]:
     detail = f"{granted_count}/{len(DISCLI_PERMISSIONS)} granted"
     if missing:
         detail += " — not granted: " + ", ".join(missing)
-    # Always ok: an absent permission is only a problem if you wanted the
-    # command that needs it, which doctor cannot know.
+    # An absent permission only matters for the command that needs it; doctor cannot know which.
     checks.append(Check("discli permissions", True, detail))
     return checks
 
@@ -398,8 +394,7 @@ def _gather(server: str | None = None) -> list[Section]:
         ),
         _voice_section(),
     ]
-    # STT/TTS/ffmpeg only matter once voice is on the table. A pure-text dev
-    # gets a two-section report (CORE + VOICE-not-configured).
+    # Voice checks only matter when voice is in use; core-only setups get a shorter report.
     if _voice_extras_installed():
         sections.extend([_stt_section(), _tts_section()])
         sections.append(Section("TOOLS", [_check_ffmpeg()]))
@@ -472,6 +467,9 @@ def doctor_cmd(ctx, server):
 
     Exits 0 when no failures; 1 otherwise. Use `--json` for scripting.
     """
+    from discli.client import enforce_profile
+    enforce_profile(click.get_current_context())
+
     sections = _gather(server)
     use_json = ctx.obj.get("use_json", False) if ctx.obj else False
 

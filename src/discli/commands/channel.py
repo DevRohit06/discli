@@ -15,7 +15,7 @@ from discli.utils import (
 
 @click.group("channel")
 def channel_group():
-    """List, create, delete, and inspect channels."""
+    """List, create, clone, delete, and inspect channels."""
 
 
 @channel_group.command("list")
@@ -152,6 +152,133 @@ def channel_edit(ctx, channel, name, topic, slowmode, nsfw):
     run_rest(ctx, action)
 
 
+@channel_group.command("move")
+@click.argument("channel")
+@click.argument("category")
+@click.option(
+    "--sync-permissions",
+    is_flag=True,
+    default=False,
+    help="Sync the channel's permission overwrites with the destination category.",
+)
+@click.option("--reason", default=None, help="Audit log reason.")
+@click.pass_context
+def channel_move(ctx, channel, category, sync_permissions, reason):
+    """Move a channel into a category, or out of one with CATEGORY `none`.
+
+    Needs Manage Channels on both the channel and the destination category.
+    """
+    if sync_permissions and category.removeprefix("#").casefold() in ("none", "-", "null"):
+        raise click.ClickException("--sync-permissions needs a destination category, not `none`.")
+
+    def action(client):
+        async def _action(client):
+            ch = await resolve_channel(client, channel)
+            if isinstance(ch, (discord.Thread, discord.CategoryChannel)) or not isinstance(
+                ch, discord.abc.GuildChannel
+            ):
+                raise click.ClickException(
+                    f"{getattr(ch, 'name', ch)} cannot be moved between categories."
+                )
+            guild = ch.guild
+
+            normalized = category.removeprefix("#").casefold()
+            if normalized in ("none", "-", "null"):
+                target = None
+            else:
+                matches = [
+                    c
+                    for c in await guild.fetch_channels()
+                    if isinstance(c, discord.CategoryChannel)
+                    and (str(c.id) == category or c.name.casefold() == normalized)
+                ]
+                if not matches:
+                    server_name = guild.name
+                    if not server_name:
+                        # An unavailable guild stub has name ""; re-fetch so errors name the server.
+                        server_name = (await client.fetch_guild(guild.id)).name
+                    raise click.ClickException(f"Category not found in {server_name}: {category}")
+                if len(matches) > 1:
+                    ids = ", ".join(str(c.id) for c in matches)
+                    raise click.ClickException(
+                        f"Multiple categories match '{category}' (IDs: {ids}). Use a category ID."
+                    )
+                target = matches[0]
+
+            previous_category_id = getattr(ch, "category_id", None)
+            kwargs = {"category": target}
+            if sync_permissions and target is not None:
+                # discord.py's sync_permissions reads the guild cache, which REST never fills (a silent no-op).
+                # Copy the fetched category's overwrites into the payload instead.
+                kwargs["permission_overwrites"] = [
+                    o._asdict() for o in getattr(target, "_overwrites", [])
+                ]
+            if reason:
+                kwargs["reason"] = reason
+            await ch.edit(**kwargs)
+
+            destination = target.name if target is not None else None
+            # Report the resolved category: a REST channel keeps its old parent after an edit.
+            data = {
+                "id": str(ch.id),
+                "name": ch.name,
+                "category": destination,
+                "category_id": str(target.id) if target is not None else None,
+                "previous_category_id": str(previous_category_id) if previous_category_id else None,
+                "sync_permissions": sync_permissions,
+            }
+            if destination:
+                plain = f"Moved #{ch.name} to category '{destination}'"
+            else:
+                plain = f"Removed #{ch.name} from its category"
+            if sync_permissions:
+                plain += " (permissions synced)"
+            output(ctx, data, plain_text=plain)
+        return _action(client)
+
+    run_rest(ctx, action)
+
+
+@channel_group.command("set-user-limit")
+@click.argument("channel")
+@click.argument("limit", type=int)
+@click.option("--reason", default=None, help="Audit log reason.")
+@click.pass_context
+def channel_set_user_limit(ctx, channel, limit, reason):
+    """Set how many users can be in a voice channel (0 = no limit).
+
+    Discord allows 1-99 for voice channels and up to 10000 for stage channels.
+    """
+    def action(client):
+        async def _action(client):
+            ch = await resolve_channel(client, channel)
+            if isinstance(ch, discord.StageChannel):
+                max_limit = 10000
+            elif isinstance(ch, discord.VoiceChannel):
+                max_limit = 99
+            else:
+                raise click.ClickException(
+                    f"#{getattr(ch, 'name', ch)} is not a voice or stage channel."
+                )
+            if not 0 <= limit <= max_limit:
+                raise click.ClickException(
+                    f"User limit must be between 0 and {max_limit} for a {ch.type.name} channel."
+                )
+            kwargs = {"user_limit": limit}
+            if reason:
+                kwargs["reason"] = reason
+            await ch.edit(**kwargs)
+            data = {"id": str(ch.id), "name": ch.name, "user_limit": limit}
+            if limit == 0:
+                plain = f"Cleared the user limit on #{ch.name}"
+            else:
+                plain = f"Set the user limit on #{ch.name} to {limit}"
+            output(ctx, data, plain_text=plain)
+        return _action(client)
+
+    run_rest(ctx, action)
+
+
 @channel_group.command("forum-post")
 @click.argument("channel")
 @click.argument("title")
@@ -199,7 +326,11 @@ def channel_set_permissions(ctx, channel, target, allow, deny, target_type):
             else:
                 obj = await resolve_member(guild, target)
             overwrite = ch.overwrites_for(obj)
-            valid_perms = {p for p, _ in discord.Permissions()}
+            # view_channel is an alias of read_messages; iterating discord.Permissions() skips it.
+            valid_perms = {
+                p for p in dir(discord.PermissionOverwrite)
+                if isinstance(getattr(discord.PermissionOverwrite, p), property)
+            }
             if allow:
                 for perm in allow.split(","):
                     p = perm.strip()
@@ -216,4 +347,59 @@ def channel_set_permissions(ctx, channel, target, allow, deny, target_type):
             data = {"channel": ch.name, "target": str(obj), "allow": allow, "deny": deny}
             output(ctx, data, plain_text=f"Updated permissions for {obj} on #{ch.name}")
         return _action(client)
+    run_rest(ctx, action)
+
+
+@channel_group.command("clone")
+@click.argument("channel")
+@click.option("--name", default=None, help="Name for the copy (defaults to the original name).")
+@click.option("--category", default=None, help="Category for the copy (defaults to the original's category).")
+@click.option("--reason", default=None, help="Audit log reason.")
+@click.pass_context
+def channel_clone(ctx, channel, name, category, reason):
+    """Clone a channel with its settings and permission overwrites.
+
+    Copies the topic, NSFW flag, slowmode, bitrate, user limit, and overwrites.
+    Needs Manage Channels.
+    """
+    from discli.security import audit_log
+    from discli.utils import fetch_raw_channel
+
+    def action(client):
+        async def _action(client):
+            source = await resolve_channel(client, channel)
+            if isinstance(source, discord.CategoryChannel):
+                raise click.ClickException("Cloning a category is not supported; clone its channels instead.")
+            target_parent = None
+            target_category = None
+            if category is not None:
+                target_category = await resolve_channel(client, category)
+                if not isinstance(target_category, discord.CategoryChannel):
+                    raise click.ClickException(f"Not a category: {category}")
+                target_parent = str(target_category.id)
+
+            # clone() needs the guild cache a REST session lacks, so build the copy from the raw payload.
+            raw = await fetch_raw_channel(client, source.id)
+            payload = {
+                "name": name or raw.get("name"),
+                "parent_id": target_parent or raw.get("parent_id"),
+                "permission_overwrites": raw.get("permission_overwrites", []),
+            }
+            if target_category is not None:
+                # Overwrites from the source's category could expose a public channel inside a private one,
+                # so the copy takes the target category's permissions (as `channel move --sync-permissions` does).
+                category_raw = await fetch_raw_channel(client, target_category.id)
+                payload["permission_overwrites"] = category_raw.get("permission_overwrites", [])
+            for key in ("topic", "nsfw", "rate_limit_per_user", "bitrate", "user_limit"):
+                if raw.get(key) is not None:
+                    payload[key] = raw[key]
+            data = await client.http.create_channel(
+                int(raw["guild_id"]), raw["type"], reason=reason, **payload
+            )
+            new_id = str(data["id"])
+            audit_log("channel clone", {"from": str(source.id), "to": new_id})
+            result = {"id": new_id, "name": data.get("name"), "cloned_from": str(source.id)}
+            output(ctx, result, plain_text=f"Cloned {raw.get('name')} as {data.get('name')} (ID: {new_id})")
+        return _action(client)
+
     run_rest(ctx, action)

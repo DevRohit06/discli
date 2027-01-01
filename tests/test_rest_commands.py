@@ -118,9 +118,7 @@ def test_role_list_with_member_counts_uses_count_endpoint(monkeypatch):
             return [_FakeRole(1, "Admin"), _FakeRole(2, "Mod")]
 
         async def role_member_counts(self):
-            # discord.py keys this mapping by Role when the role is cached and
-            # by Object when it is not; a REST-only client always gets the
-            # latter, so the command must key on .id rather than identity.
+            # Keys are Role when cached and Object over REST, so the command must key on .id, not identity.
             return {_FakeRole(1, "Admin"): 2, _FakeRole(2, "Mod"): 1}
 
         async def fetch_members(self, limit=None):

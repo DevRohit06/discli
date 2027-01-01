@@ -282,10 +282,14 @@ def automod_create(
 @click.option("--reason", default=None, help="Audit log reason.")
 @click.pass_context
 def automod_edit(ctx, server, rule, name, keywords, regexes, allow, mention_limit, reason):
-    """Edit an AutoMod rule.
+    """Edit an AutoMod rule's name, keyword/regex/allow lists, or mention limit.
 
     Keyword, regex, and allow lists are replaced wholesale, not appended to --
     pass the full list you want the rule to end up with.
+
+    Not editable here: the action (block/alert/timeout), the alert channel, the
+    timeout duration, or whether the rule is enabled. Those are set with
+    `automod create`, `automod enable`, and `automod disable`.
     """
     from discli.security import audit_log
 

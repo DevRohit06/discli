@@ -32,15 +32,11 @@ def role_list(ctx, server, with_member_counts):
             member_counts = None
             if with_member_counts:
                 try:
-                    # One REST call, no privileged intent -- unlike paging
-                    # fetch_members() and tallying client-side. On a REST-only
-                    # client nothing is cached, so discord.py hands back Object
-                    # keys rather than Role; key the mapping on .id either way.
+                    # One REST call and no privileged intent. REST caches nothing, so keys may be Object IDs; key on .id.
                     raw_counts = await guild.role_member_counts()
                     member_counts = {role.id: count for role, count in raw_counts.items()}
                 except discord.Forbidden:
-                    # Reset to None so counts are reported as unavailable rather
-                    # than silently as 0 for every role.
+                    # None (not 0) marks counts as unavailable when they were not fetched.
                     member_counts = None
             roles = [
                 {
@@ -126,6 +122,14 @@ def role_assign(ctx, server, member, role):
             guild = await resolve_guild(client, server)
             m = await resolve_member(guild, member)
             r = await resolve_role(guild, role)
+            # A restricted profile must not hand out a role that grants administration.
+            from discli.security import privileged_grants, profile_is_full
+
+            risky = privileged_grants(r.permissions)
+            if risky and not profile_is_full(ctx):
+                raise click.ClickException(
+                    f"Role '{r.name}' grants {', '.join(risky)}; a restricted profile cannot assign it."
+                )
             await m.add_roles(r)
             output(ctx, {"member": str(m), "role": r.name}, plain_text=f"Assigned {r.name} to {m}")
         return _action(client)
@@ -148,6 +152,83 @@ def role_remove(ctx, server, member, role):
             r = await resolve_role(guild, role)
             await m.remove_roles(r)
             output(ctx, {"member": str(m), "role": r.name}, plain_text=f"Removed {r.name} from {m}")
+        return _action(client)
+
+    run_rest(ctx, action)
+
+
+@role_group.command("move")
+@click.argument("server")
+@click.argument("role")
+@click.argument("position", type=int)
+@click.option("--reason", default=None, help="Audit log reason.")
+@click.pass_context
+def role_move(ctx, server, role, position, reason):
+    """Change a role's position in the hierarchy.
+
+    Position 0 is the bottom (just above @everyone). Needs Manage Roles.
+    """
+    if position < 0:
+        raise click.ClickException("Position must be >= 0.")
+
+    def action(client):
+        async def _action(client):
+            guild = await resolve_guild(client, server)
+            r = await resolve_role(guild, role)
+            if r.is_default():
+                raise click.ClickException("@everyone cannot be moved.")
+            previous = r.position
+            await guild.edit_role_positions(positions={r: position}, reason=reason)
+            # Discord shifts other roles when one moves, so read the position back.
+            roles = await guild.fetch_roles()
+            final = next((x.position for x in roles if x.id == r.id), position)
+            data = {"id": str(r.id), "name": r.name, "previous_position": previous, "position": final}
+            output(
+                ctx,
+                data,
+                plain_text=f"Moved role {r.name} from position {previous} to {final}",
+            )
+        return _action(client)
+
+    run_rest(ctx, action)
+
+
+@role_group.command("sync")
+@click.argument("server")
+@click.argument("source")
+@click.argument("target")
+@click.option("--reason", default=None, help="Audit log reason.")
+@click.pass_context
+def role_sync(ctx, server, source, target, reason):
+    """Copy a role's permissions onto another role.
+
+    Only permissions are copied -- name, color, hoist, and mentionable stay as
+    they are. Needs Manage Roles on both roles.
+    """
+    def action(client):
+        async def _action(client):
+            guild = await resolve_guild(client, server)
+            source_role = await resolve_role(guild, source)
+            target_role = await resolve_role(guild, target)
+            if source_role.id == target_role.id:
+                raise click.ClickException("Source and target roles are the same.")
+            await target_role.edit(permissions=source_role.permissions, reason=reason)
+            granted = sum(1 for _, enabled in source_role.permissions if enabled)
+            data = {
+                "source": source_role.name,
+                "source_id": str(source_role.id),
+                "target": target_role.name,
+                "target_id": str(target_role.id),
+                "permissions": source_role.permissions.value,
+                "permissions_enabled": granted,
+            }
+            output(
+                ctx,
+                data,
+                plain_text=(
+                    f"Copied {granted} permissions from {source_role.name} to {target_role.name}"
+                ),
+            )
         return _action(client)
 
     run_rest(ctx, action)

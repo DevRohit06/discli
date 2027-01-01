@@ -25,13 +25,11 @@ SLASH_COMMANDS = [
 
 
 async def main():
-    # Write slash commands to temp file
     import tempfile
     slash_file = tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False)
     json.dump(SLASH_COMMANDS, slash_file)
     slash_file.close()
 
-    # Start discli serve
     proc = await asyncio.create_subprocess_exec(
         "discli", "--json", "serve",
         "--slash-commands", slash_file.name,
@@ -55,14 +53,12 @@ async def main():
     async def stream_response(channel_id: str, reply_to: str, text: str) -> None:
         """Send a response using streaming edits (simulates token-by-token)."""
         await send_cmd("stream_start", channel_id=channel_id, reply_to=reply_to)
-        # Wait for stream_id in response
         await asyncio.sleep(0.5)
-        # Stream word by word
         words = text.split()
         for i, word in enumerate(words):
             chunk = word if i == 0 else " " + word
             await send_cmd("stream_chunk", stream_id=stream_response.last_stream_id, content=chunk)
-            await asyncio.sleep(0.1)  # Simulate thinking
+            await asyncio.sleep(0.1)
         await send_cmd("stream_end", stream_id=stream_response.last_stream_id)
 
     stream_response.last_stream_id = None
@@ -82,12 +78,10 @@ async def main():
                 print(f"Bot connected as {data['bot_name']}")
 
             elif event == "response":
-                # Track stream IDs from responses
                 if "stream_id" in data:
                     stream_response.last_stream_id = data["stream_id"]
 
             elif event == "message":
-                # Skip bot's own messages
                 if data.get("is_bot"):
                     continue
 
@@ -98,7 +92,6 @@ async def main():
 
                 if data.get("mentions_bot"):
                     print(f"[{author}] {content}")
-                    # Show typing, then reply
                     await send_cmd("typing_start", channel_id=channel_id)
                     await asyncio.sleep(1)
                     await send_cmd("typing_stop", channel_id=channel_id)

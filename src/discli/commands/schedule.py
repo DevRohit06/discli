@@ -22,8 +22,7 @@ import shlex
 from pathlib import Path
 
 import click
-# discord.py's sentinel for "argument not supplied"; tasks.Loop uses it to
-# tell interval scheduling apart from wall-clock scheduling.
+# MISSING lets tasks.Loop tell interval from wall-clock scheduling.
 from discord.utils import MISSING
 
 from discli.security import audit_log
@@ -34,8 +33,7 @@ SCHEDULES_PATH = Path.home() / ".discli" / "schedules.json"
 _DURATION_RE = re.compile(r"^(\d+)([smhd])$")
 _DURATION_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
-# Loops firing more often than this are almost always a mistake, and Discord
-# rate limits will punish them.
+# Shorter intervals are almost always mistakes and hit Discord rate limits.
 MIN_INTERVAL_SECONDS = 30
 
 
@@ -96,24 +94,15 @@ def parse_time(value: str, tz: str | None) -> datetime.time:
     return datetime.time(hour=hour, minute=minute, tzinfo=tzinfo)
 
 
-# Tokens that only mean anything to a shell. Actions never touch one, so their
-# presence means the author expected shell semantics they will not get --
-# `server list && curl x` would otherwise be accepted here and then fail at fire
-# time with "&&" passed as a literal argument.
-#
-# Matched as whole tokens, which is why parse_action lexes with
-# punctuation_chars. Backticks and $ are deliberately absent: no shell is
-# involved so they cannot do anything, and rejecting them would break
-# `message send <ch> "run \`npm test\`"` -- code formatting is ordinary Discord
-# message content. `$(...)` is still caught, via its parenthesis.
+# Shell operators, matched as whole tokens (see parse_action). Actions run without a shell,
+# so `a && b` would fail at fire time. Backticks and $ are allowed: no shell is involved.
 _SHELL_OPERATORS = {"&&", "||", "|", ";", "&", ">", ">>", "<", "<<", "(", ")"}
 
-# Commands that never terminate, so they can never complete one scheduled run.
+# Never terminate, so a scheduled run could never complete.
 _NON_TERMINATING = {"serve", "listen", "schedule"}
 
-# Commands that block waiting for a person. A scheduled fire runs in a worker
-# thread with nobody at the keyboard, so it waits forever on stdin the console
-# owns -- last_run is never written and the entry is wedged silently.
+# Block waiting for a person. A scheduled run has no one at the keyboard, so it hangs and
+# last_run is never written.
 _NEEDS_A_HUMAN = {"setup"}
 
 
@@ -125,10 +114,8 @@ def parse_action(action: str) -> list[str]:
     means a schedules file can only ever invoke discli, and that typos are
     caught when the schedule is added rather than at 3am when it fires.
     """
-    # punctuation_chars makes shlex emit ; && | < > as their own tokens.
-    # Plain shlex.split() would fold them into neighbours ("list;"), so the
-    # operator check below would miss them and the error would come out as a
-    # confusing "unknown command 'list;'" instead of saying what is wrong.
+    # punctuation_chars keeps ; && | < > as separate tokens. Plain shlex would merge them into
+    # neighbours and hide the operator check.
     try:
         lexer = shlex.shlex(action, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
@@ -150,6 +137,13 @@ def parse_action(action: str) -> list[str]:
             "as a literal argument. Use one discli command per schedule."
         )
 
+    # Refuse --yes at run time: nobody is there to confirm, so the run should fail, not destroy.
+    if any(t in ("--yes", "-y") for t in argv):
+        raise click.ClickException(
+            "Scheduled actions cannot use --yes: a destructive command would run unattended. "
+            "Run destructive commands by hand."
+        )
+
     if argv[0] in _NEEDS_A_HUMAN:
         raise click.ClickException(
             f"'{argv[0]}' is interactive and cannot be used as a scheduled action."
@@ -168,8 +162,7 @@ def parse_action(action: str) -> list[str]:
         token = argv[consumed]
         if token.startswith("-"):
             break
-        # Click's stock Group.get_command ignores its ctx argument, so reading
-        # .commands directly avoids fabricating one.
+        # Read .commands directly: Group.get_command needs a ctx we do not have.
         child = node.commands.get(token)
         if child is None:
             path = "discli " + " ".join(argv[:consumed]) if consumed else "discli"
@@ -198,6 +191,10 @@ def run_action(argv: list[str]) -> tuple[bool, str]:
     running on that thread. A fresh thread gets a fresh loop.
     """
     from discli.cli import main
+
+    # schedules.json may hold entries saved before this rule; enforce it again at run time.
+    if any(t in ("--yes", "-y") for t in argv):
+        return False, "refused: scheduled actions cannot use --yes"
 
     try:
         main.main(args=argv, standalone_mode=False)
@@ -285,6 +282,9 @@ def schedule_add(ctx, name, action, at_time, tz, every, count, force):
 @click.pass_context
 def schedule_list(ctx):
     """List configured schedules."""
+    from discli.client import enforce_profile
+    enforce_profile(click.get_current_context())
+
     from discli.utils import output
 
     schedules = load_schedules()
@@ -365,15 +365,13 @@ def schedule_run(ctx, names):
         name = entry["name"]
 
         async def _fire() -> None:
-            # discli commands call asyncio.run(); a worker thread gives each
-            # one its own event loop instead of colliding with this one.
+            # Each run gets a worker thread and its own event loop, since discli commands call asyncio.run().
             ok, detail = await asyncio.to_thread(run_action, argv)
             stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
             status = "ok" if ok else f"failed: {detail}"
             click.echo(f"[{stamp[:19].replace('T', ' ')}] {name}: {status}", err=True)
             audit_log("schedule fire", {"name": name, "result": status})
-            # Persist outcome so `schedule list` reflects the last run even
-            # after the scheduler stops.
+            # Persist the outcome so `schedule list` shows the last run after a restart.
             stored = load_schedules()
             for item in stored:
                 if item.get("name") == name:
@@ -404,8 +402,7 @@ def schedule_run(ctx, names):
 
             @loop.before_loop
             async def _skip_immediate_run() -> None:
-                # An interval loop otherwise fires the moment the scheduler
-                # starts, which is surprising for "every 6h".
+                # Interval loops wait one interval before the first run, so "every 6h" means 6h.
                 await asyncio.sleep(float(entry["every"]))
 
         @loop.error

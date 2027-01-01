@@ -30,7 +30,6 @@ os.environ.pop("CLAUDECODE", None)
 
 import claude_agent_sdk as sdk
 
-# ── Config ──────────────────────────────────────────────────────
 
 SLASH_COMMANDS = [
     {"name": "ask", "description": "Ask the AI anything", "params": [
@@ -197,7 +196,6 @@ You can register multiple modals and reference them from different buttons.
 - Be concise and friendly
 """
 
-# ── State ───────────────────────────────────────────────────────
 
 conversations: dict[str, list[dict]] = defaultdict(list)
 bot_info: dict = {}
@@ -208,7 +206,6 @@ def log(msg):
     print(f"[{ts}] {msg}", file=sys.stderr)
 
 
-# ── Component parser ────────────────────────────────────────────
 
 COMPONENT_BLOCK_RE = re.compile(r"```component\s*\n(.*?)\n```", re.DOTALL)
 MODAL_BLOCK_RE = re.compile(r"```modal\s*\n(.*?)\n```", re.DOTALL)
@@ -219,7 +216,6 @@ modal_registry: dict[str, dict] = {}
 
 def extract_blocks(text: str) -> list[dict]:
     """Extract ```component and ```modal blocks from Claude's response."""
-    # First, register any modal definitions
     for match in MODAL_BLOCK_RE.finditer(text):
         try:
             data = json.loads(match.group(1).strip())
@@ -230,7 +226,6 @@ def extract_blocks(text: str) -> list[dict]:
         except json.JSONDecodeError:
             log(f"  Bad modal JSON: {match.group(1)[:80]}")
 
-    # Then extract component blocks
     components = []
     for match in COMPONENT_BLOCK_RE.finditer(text):
         try:
@@ -241,15 +236,12 @@ def extract_blocks(text: str) -> list[dict]:
     return components
 
 
-# ── Main ────────────────────────────────────────────────────────
 
 async def main():
-    # Write slash commands
     slash_file = tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False)
     json.dump(SLASH_COMMANDS, slash_file)
     slash_file.close()
 
-    # Start discli serve
     proc = await asyncio.create_subprocess_exec(
         "discli", "--json", "serve",
         "--slash-commands", slash_file.name,
@@ -292,7 +284,6 @@ async def main():
         if data.get("components"):
             action_data["components"] = data["components"]
 
-        # Reply or send
         if data.get("message_id"):
             await serve_send("reply", message_id=data["message_id"], **action_data)
         else:
@@ -300,7 +291,6 @@ async def main():
 
         log(f"  Sent component to {channel_id}")
 
-    # ── Claude ──
 
     options = sdk.ClaudeAgentOptions(
         system_prompt=SYSTEM_PROMPT,
@@ -335,7 +325,6 @@ Current: {prompt}"""
                 cost = f"${message.total_cost_usd:.4f}" if message.total_cost_usd else "n/a"
                 log(f"  Claude done. Cost: {cost}")
 
-        # Extract and send any component/modal blocks
         components = extract_blocks(full_response)
         for comp in components:
             await send_component(comp)
@@ -343,7 +332,6 @@ Current: {prompt}"""
         if full_response:
             conversations[user_id].append({"role": "assistant", "content": full_response[:500]})
 
-    # ── Event loop ──
 
     log("Starting AI Serve Agent...")
 
@@ -358,7 +346,6 @@ Current: {prompt}"""
                 data = json.loads(line.decode().strip())
                 event = data.get("event")
 
-                # ── Ready ──
                 if event == "ready":
                     bot_info.update(data)
                     log(f"Bot connected as {data['bot_name']}")
@@ -370,7 +357,6 @@ Current: {prompt}"""
                 elif event == "slash_commands_synced":
                     log(f"Synced {data['count']} slash commands to {data['guilds']} guilds")
 
-                # ── Messages ──
                 elif event == "message":
                     if data.get("is_bot"):
                         continue
@@ -400,7 +386,6 @@ Always make sure the user gets a visible response."""
                     await ask_claude(claude, prompt, user_id)
                     await serve_send("typing_stop", channel_id=channel_id)
 
-                # ── Slash commands ──
                 elif event == "slash_command":
                     command = data["command"]
                     args = data.get("args", {})
@@ -450,7 +435,6 @@ For /summarize: first run discli --json message list {channel_id} --limit {args.
 
                     await ask_claude(claude, prompt, user_id)
 
-                # ── Component interactions ──
                 elif event == "component_interaction":
                     cid = data.get("custom_id", "")
                     itk = data["interaction_token"]
@@ -496,7 +480,6 @@ Use ```component blocks if you want to send new buttons/selects."""
 
                     await ask_claude(claude, prompt, user_id)
 
-                # ── Modal submissions ──
                 elif event == "modal_submit":
                     itk = data["interaction_token"]
                     fields = data.get("fields", {})
@@ -506,7 +489,6 @@ Use ```component blocks if you want to send new buttons/selects."""
 
                     log(f"Modal from {user}: {fields}")
 
-                    # Acknowledge
                     await serve_send("interaction_followup",
                                      interaction_token=itk,
                                      content="Got it!", ephemeral=True)
@@ -523,7 +505,6 @@ discli message send {channel_id} "" --embed-title "Form Received" --embed-color 
 
                     await ask_claude(claude, prompt, user_id)
 
-                # ── Voice / Members / Connection ──
                 elif event == "voice_state":
                     log(f"Voice: {data.get('member')} {data.get('action')} {data.get('channel', '')}")
                 elif event == "member_join":

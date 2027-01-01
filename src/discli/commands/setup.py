@@ -20,13 +20,15 @@ import sys
 
 import click
 
+from discli.errors import friendly_message
+
 GUILD_PREVIEW = 10
 
 NON_INTERACTIVE_HELP = """setup is interactive and needs a terminal.
 Non-interactive equivalents:
   discli config set token <TOKEN>
   discli permission set <profile>
-  discli doctor --json"""
+  discli --json doctor"""
 
 
 def _is_interactive() -> bool:
@@ -47,15 +49,13 @@ def _is_interactive() -> bool:
             if stream is None or not stream.isatty():
                 return False
         except (AttributeError, ValueError):
-            # Detached or closed stream (some CI harnesses) -- not a human.
+            # Detached or closed stdin (some CI runners): no one can answer.
             return False
     return True
 
 
-# Capability bundles offered at the invite step. Every name here must be a
-# real discord.Permissions flag *and* appear in doctor's DISCLI_PERMISSIONS,
-# so the invite the wizard generates and the permissions doctor checks for
-# stay the same set. test_every_bundled_permission_is_one_discli_actually_uses pins it.
+# Bundle names must be real discord.Permissions flags listed in DISCLI_PERMISSIONS (doctor).
+# test_every_bundled_permission_is_one_discli_actually_uses checks this.
 BUNDLES: dict[str, tuple[str, list[str]]] = {
     "messaging": (
         "Read and send messages, embeds, files, reactions, polls, threads",
@@ -68,11 +68,8 @@ BUNDLES: dict[str, tuple[str, list[str]]] = {
     "moderation": (
         "Delete and pin messages, kick, ban, timeout, rename members",
         [
-            # bypass_slowmode and pin_messages were split out of
-            # manage_messages during 2026. Granting the legacy bit without
-            # them is the exact regression doctor's PERMISSION_SPLITS check
-            # reports, so the wizard would print an invite that fails its
-            # own step 5.
+            # Granting the legacy manage_messages bit without pin_messages and bypass_slowmode is the regression
+            # doctor's PERMISSION_SPLITS check reports, so the printed invite would fail step 5.
             "manage_messages", "pin_messages", "bypass_slowmode",
             "kick_members", "ban_members",
             "moderate_members", "manage_nicknames",
@@ -137,8 +134,7 @@ async def _identify(client) -> dict:
     if cached:
         names = [g.name for g in cached]
     else:
-        # PREVIEW+1 so one extra proves there are more, without paying for
-        # the remaining pages.
+        # Fetch one extra guild to tell "more exist" apart, without paging through all of them.
         names = [g.name async for g in client.fetch_guilds(limit=GUILD_PREVIEW + 1)]
     return {
         "id": client.user.id,
@@ -172,8 +168,7 @@ def _step_token() -> dict:
     env_bot_token = os.environ.get("DISCORD_BOT_TOKEN")
     stored = load_config().get("token")
     if env_bot_token:
-        # cli.py reads the envvar before falling back to config.json, so a
-        # token saved here would be shadowed and the user would never know.
+        # cli.py reads the env var before config.json, so a token saved only here would be shadowed.
         click.echo(
             "   Note: DISCORD_BOT_TOKEN is set in your environment and takes "
             "precedence over the stored token."
@@ -193,21 +188,19 @@ def _step_token() -> dict:
         except discord.LoginFailure:
             click.echo("   Discord rejected that token.", err=True)
         except Exception as exc:  # network, DNS, a proxy in the way
-            click.echo(f"   Could not verify that token: {exc}", err=True)
+            click.echo(f"   Could not verify that token: {friendly_message(exc)}", err=True)
         else:
             where = ", ".join(info["guilds"]) or "no servers yet - see step 2"
             if info["more"]:
-                # Exact when the client had a cache, "at least one" when it
-                # came from a bounded fetch -- so no number is claimed.
+                # Exact from a full cache, "at least one" from a bounded fetch, so no number is claimed.
                 where += ", and more"
             click.echo(f"   OK - {info['name']} (ID: {info['id']}), in: {where}")
             if candidate != stored:
                 save_config({"token": candidate})
                 click.echo("   Saved to ~/.discli/config.json")
                 if env_bot_token and candidate != env_bot_token:
-                    # The note before the prompt is far away by now, and this
-                    # is the case where it decides the outcome: every command
-                    # will keep resolving the environment token, not this one.
+                    # The note above the prompt is far away by now, and this decides the outcome: commands keep
+                    # using the environment token.
                     click.echo(
                         "   Warning: DISCORD_BOT_TOKEN is set and still takes precedence "
                         "over what was just saved.",
@@ -241,8 +234,8 @@ def _step_invite(info: dict) -> None:
     ordered = list(dict.fromkeys(chosen))
     click.echo("   Open this URL to invite the bot:")
     click.echo(f"   {_invite_url(info['id'], ordered)}")
-    # Intents are an application setting, not an OAuth scope -- no invite URL
-    # can turn them on, and a missing one fails the whole Gateway connection.
+    # Privileged intents are set in the Developer Portal, not by an invite URL.
+    # A missing one fails the whole Gateway connection.
     click.echo("   Privileged intents cannot be granted by a URL. If you need them,")
     click.echo("   enable them under Developer Portal > Bot > Privileged Gateway Intents:")
     click.echo("     Message Content - message text in `discli listen` and `discli serve`")
@@ -256,9 +249,7 @@ def _step_profile() -> None:
     click.echo()
     click.echo("3. Permission profile")
     current = get_active_profile_name()
-    # Built-ins plus any custom profile, so an active custom one is still a
-    # valid choice -- offering it as a default click.Choice would reject
-    # rules out keeping what is already configured.
+    # Built-ins plus custom profiles. The active one must stay selectable, so no click.Choice default.
     profiles = get_profiles()
     for name, profile in profiles.items():
         marker = "*" if name == current else " "
@@ -273,16 +264,13 @@ def _step_profile() -> None:
     set_active_profile(chosen)
     click.echo(f"   Active profile: {chosen}")
     if chosen != "full":
-        # setup writes the token and sets the profile, so it is full-only --
-        # which means this choice is also the one that locks them out of
-        # re-running the wizard. Say so here, where it is actionable.
+        # setup needs the full profile, so choosing a restricted one also locks the user out of re-running it.
         click.echo("   Note: `discli setup` requires the full profile, so re-run it with:")
         click.echo("     discli --profile full setup")
 
 
-# Provider -> the credential its implementation reads. Kept in step with
-# get_tts_provider()/get_stt_provider(), which are the functions that will
-# actually reject an unknown name at runtime.
+# Provider -> env var its implementation reads. Keep in step with get_tts_provider() and
+# get_stt_provider(), which reject unknown names at runtime.
 TTS_PROVIDERS = ["elevenlabs", "openai", "deepgram", "none"]
 STT_PROVIDERS = ["deepgram", "openai", "none"]
 PROVIDER_KEYS = {
@@ -322,9 +310,8 @@ def _step_voice() -> None:
     click.echo("4. Voice (optional)")
 
     installed = _voice_extras_installed()
-    # The skip has to exist in both branches. Someone who installed the
-    # extras for `voice play` alone still never wants TTS or STT, and this
-    # step is advertised as optional.
+    # The skip must exist in both branches: someone who installed the extras for `voice play` alone
+    # never wants TTS or STT, and this step is optional.
     question = (
         "   Configure speech providers now?" if installed
         else "   Voice extras are not installed. Set voice up now?"
@@ -340,8 +327,7 @@ def _step_voice() -> None:
     if shutil.which("ffmpeg") is None:
         click.echo("   ffmpeg is not on PATH - `voice play` and TTS playback need it.")
 
-    # Default to what is already exported, so re-running the wizard keeps a
-    # working setup instead of offering to switch it off.
+    # Default to what is exported, so re-running setup keeps a working config instead of disabling it.
     tts = click.prompt(
         "   TTS provider (speech out)",
         type=click.Choice(TTS_PROVIDERS),
@@ -370,8 +356,7 @@ def _step_voice() -> None:
 
     windows = _windows_shell()
     if windows:
-        # setx writes the persistent environment and explicitly does NOT
-        # affect the current console, so "add to your profile" is wrong.
+        # setx does not affect this console, so "add to your profile" would be wrong.
         click.echo("   Run these once, then open a new terminal:")
     else:
         click.echo("   Add these to your shell profile:")
@@ -413,9 +398,8 @@ def setup_cmd(ctx):
     rather than blocking on a prompt nobody will answer -- use `config set
     token` and `permission set` from scripts instead.
     """
-    # Deny before prompting, matching confirm_destructive(). This command
-    # writes the token and sets the active profile, so a restricted profile
-    # that could run it could promote itself to full.
+    # Deny before prompting, as confirm_destructive() does: this command writes the token and sets
+    # the profile, so a restricted profile must not run it.
     from discli.client import enforce_profile
 
     enforce_profile(ctx)
@@ -430,7 +414,6 @@ def setup_cmd(ctx):
     _step_invite(info)
     _step_profile()
     _step_voice()
-    # Exit like doctor does. Reporting failures and still exiting 0 makes
-    # `discli setup && echo ready` print ready for a broken install.
+    # Exit non-zero on failure, like doctor, so `discli setup && echo ready` never prints ready for a broken install.
     if _step_verify():
         ctx.exit(1)

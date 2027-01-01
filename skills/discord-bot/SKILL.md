@@ -166,6 +166,8 @@ if __name__ == "__main__":
 
 ### Actions (stdin — to Discord)
 
+Every action is checked against the active permission profile before it runs. An action that the profile denies returns `{"error": ...}` and nothing is sent. Under a restricted profile, an action with no known mapping is refused as well. Destructive actions (`delete`, `message_bulk_delete`, `webhook_delete`, `dashboard_delete`) run only when the process was started with `discli serve --yes`; otherwise they return an error.
+
 **Messaging:**
 ```json
 {"action": "send", "channel_id": "ID", "content": "text"}

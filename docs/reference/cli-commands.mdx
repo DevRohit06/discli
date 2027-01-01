@@ -136,6 +136,22 @@ discli message bulk-delete <channel> <id1> <id2> ...
 | `CHANNEL` | yes | Channel name or ID |
 | `ID1 ID2 ...` | yes | Message snowflake IDs to delete |
 
+### message bulk-send
+
+Send several messages to a channel in order. Each argument is one message.
+Discord allows 5 messages per 5 seconds per channel, so `--delay` waits
+between sends.
+
+```
+discli message bulk-send <channel> <text> [text ...] [OPTIONS]
+```
+
+| Argument / Option | Required | Default | Description |
+|-------------------|----------|---------|-------------|
+| `CHANNEL` | yes | | Channel name or ID |
+| `TEXT ...` | yes | | Message contents; one message per argument |
+| `--delay FLOAT` | no | 0.5 | Seconds to wait between messages (0 for none) |
+
 ### message reply
 
 Reply to a specific message.
@@ -167,6 +183,104 @@ discli message search <channel> <query> [OPTIONS]
 | `--author TEXT` | no | | Filter by author name |
 | `--before DATE` | no | | Before date (YYYY-MM-DD or ISO) |
 | `--after DATE` | no | | After date (YYYY-MM-DD or ISO) |
+
+### message forward
+
+Forward a message to another channel.
+
+    Forwards show the original message's content and author, and link back to it.
+    Discord snapshots the original when the forward is sent, so the original
+    must still exist. With --only, Discord copies just the chosen attachments
+    and/or embeds. Polls, calls, and activities cannot be forwarded.
+
+```
+discli message forward SOURCE-CHANNEL MESSAGE-ID DESTINATION-CHANNEL [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SOURCE-CHANNEL` | yes |  |
+| `MESSAGE-ID` | yes |  |
+| `DESTINATION-CHANNEL` | yes |  |
+| `--only` `CHOICE` | no | Forward only attachments or only embeds (repeatable). Omit to forward everything. One of: attachments, embed. |
+| `--attachment-id` `TEXT` | no | With --only attachments: forward just this attachment (repeatable). |
+| `--embed-index` `INTEGER` | no | With --only embed: forward just the embed at this index, 0-based (repeatable). |
+
+### message pin
+
+Pin a message to its channel.
+
+    Needs the Pin Messages permission, which Discord split out of
+    Manage Messages in January 2026.
+
+```
+discli message pin CHANNEL MESSAGE-ID [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `CHANNEL` | yes |  |
+| `MESSAGE-ID` | yes |  |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+### message pins
+
+List pinned messages in a channel.
+
+```
+discli message pins CHANNEL [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `CHANNEL` | yes |  |
+| `--limit` `INTEGER` | no | Max pinned messages to return. Default: `50`. |
+
+### message search-server
+
+Search messages across a whole server using Discord's search index.
+
+    Unlike `message search`, which scans one channel's recent history client
+    side, this hits Discord's native endpoint: every channel the bot can see,
+    relevance ranking, and filters the local scan cannot express.
+
+    Discord marks this endpoint a preview feature. It returns nothing until it
+    has indexed the server; when that happens this reports the server as
+    unindexed rather than as empty.
+
+```
+discli message search-server SERVER [QUERY] [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `QUERY` | no |  |
+| `--author` `TEXT` | no | Filter by author (ID or name, repeatable). |
+| `--author-type` `CHOICE` | no | Filter by author kind (repeatable). One of: user, bot, webhook. |
+| `--channel` `TEXT` | no | Limit to these channels (name or ID, repeatable). |
+| `--mentions` `TEXT` | no | Messages mentioning this user (ID or name, repeatable). |
+| `--has` `CHOICE` | no | Only messages containing this kind of content (repeatable). One of: link, embed, file, image, video, sound, sticker, poll. |
+| `--extension` `TEXT` | no | Match attachments with this file extension (repeatable). |
+| `--pinned`, `--no-pinned` | no | Restrict to pinned (or unpinned) messages. |
+| `--sort-by` `CHOICE` | no | Result ordering. One of: relevance, timestamp. Default: `timestamp`. |
+| `--sort-order` `CHOICE` | no | Ordering direction. One of: desc, asc. Default: `desc`. |
+| `--limit` `INTEGER` | no | Results per page (1-25). Default: `25`. |
+| `--offset` `INTEGER` | no | Pagination offset (0-9975). Default: `0`. |
+
+### message unpin
+
+Unpin a message from its channel.
+
+```
+discli message unpin CHANNEL MESSAGE-ID [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `CHANNEL` | yes |  |
+| `MESSAGE-ID` | yes |  |
+| `--reason` `TEXT` | no | Audit log reason. |
 
 ---
 
@@ -367,6 +481,55 @@ discli channel set-permissions <channel> <target> [OPTIONS]
 | `--deny TEXT` | no | Comma-separated permissions to deny |
 | `--target-type CHOICE` | no | Target type: `role` or `member` (default: `role`) |
 
+### channel move
+
+Move a channel into a category, or out of one with `none`. Needs Manage
+Channels on both the channel and the destination category.
+
+```
+discli channel move <channel> <category> [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `CHANNEL` | yes | Channel name or ID |
+| `CATEGORY` | yes | Category name or ID, or `none` to detach the channel |
+| `--sync-permissions` | no | Copy the destination category's permission overwrites onto the channel |
+| `--reason TEXT` | no | Audit log reason |
+
+### channel set-user-limit
+
+Set how many users can be in a voice channel. Discord allows 1–99 for voice
+channels and up to 10000 for stage channels; `0` removes the limit.
+
+```
+discli channel set-user-limit <channel> <limit> [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `CHANNEL` | yes | Voice or stage channel name or ID |
+| `LIMIT` | yes | User limit (0 = no limit) |
+| `--reason TEXT` | no | Audit log reason |
+
+### channel clone
+
+Clone a channel with its settings and permission overwrites.
+
+    Copies the topic, NSFW flag, slowmode, bitrate, user limit, and overwrites.
+    Needs Manage Channels.
+
+```
+discli channel clone CHANNEL [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `CHANNEL` | yes |  |
+| `--name` `TEXT` | no | Name for the copy (defaults to the original name). |
+| `--category` `TEXT` | no | Category for the copy (defaults to the original's category). |
+| `--reason` `TEXT` | no | Audit log reason. |
+
 ---
 
 ## thread
@@ -504,6 +667,170 @@ discli server info <server>
 |----------|----------|-------------|
 | `SERVER` | yes | Server name or ID |
 
+### server apply
+
+Apply a spec file to a server.
+
+    Additive by default: creates and updates what the spec describes and
+    leaves anything else untouched. --prune additionally deletes roles,
+    categories, and channels the spec does not mention, and confirms first.
+
+`--prune` deletes items and requires confirmation (use `--yes` to skip).
+
+```
+discli server apply SERVER SPEC-FILE [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `SPEC-FILE` | yes |  |
+| `--dry-run` | no | Show what would change without writing. |
+| `--prune` | no | Also delete anything in the server that the spec omits. |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+### server audit-log
+
+Read the server's Discord audit log.
+
+    Needs the View Audit Log permission. This is Discord's own log of who did
+    what in the server -- distinct from 'discli audit', which records what this
+    CLI did locally.
+
+```
+discli server audit-log SERVER [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `--limit` `INTEGER` | no | Max entries to return. Default: `50`. |
+| `--action` `TEXT` | no | Filter by audit action (e.g. ban, channel_delete, message_pin). |
+| `--user` `TEXT` | no | Filter by the member who performed the action (ID or name). |
+| `--changes` | no | Include before/after values for each change. |
+
+### server diff
+
+Compare a spec file against a live server. Read-only.
+
+```
+discli server diff SERVER SPEC-FILE [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `SPEC-FILE` | yes |  |
+| `--prune` | no | Show server-side extras as deletions. |
+| `--show-unchanged` | no | Also list items that match. |
+
+### server edit
+
+Edit server settings (name, description, icon, banner, verification, system channel).
+
+```
+discli server edit SERVER [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `--name` `TEXT` | no | New server name. |
+| `--description` `TEXT` | no | New server description (Community servers). |
+| `--icon` `PATH` | no | Path to a new server icon image. |
+| `--banner` `PATH` | no | Path to a new server banner image. |
+| `--verification-level` `CHOICE` | no | Member verification level. One of: none, low, medium, high, highest. |
+| `--system-channel` `TEXT` | no | Channel for Discord's system messages (name or ID). |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+### server export
+
+Export a server's roles, categories, and channels to a spec file.
+
+```
+discli server export SERVER [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `--out` `PATH` | no | Write to this file instead of stdout. |
+
+### server onboarding edit
+
+Edit onboarding settings.
+
+    Covers the settings that are safe to change one at a time. Editing the
+    prompts themselves is not supported here: Discord replaces the entire
+    prompt list on write, so a partial spec would silently delete the prompts
+    it omits. Use 'server onboarding show' to read them and Discord's UI to
+    change them.
+
+```
+discli server onboarding edit SERVER [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `--enable`, `--disable` | no | Turn onboarding on or off. |
+| `--mode` `CHOICE` | no | 'default' counts only default channels toward Discord's requirements; 'advanced' counts prompts too. One of: default, advanced. |
+| `--default-channel` `TEXT` | no | Replace the default channel list (name or ID, repeatable). |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+### server onboarding show
+
+Show the server's onboarding configuration.
+
+```
+discli server onboarding show SERVER
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+
+### server widget edit
+
+Enable or disable the widget, or set its invite channel. Needs Manage Server.
+
+```
+discli server widget edit SERVER [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `--enabled`, `--disabled` | no | Turn the widget on or off. |
+| `--channel` `TEXT` | no | Channel the widget's invite points to (ID or name). |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+### server widget settings
+
+Show whether the widget is enabled and which channel its invite uses.
+
+```
+discli server widget settings SERVER
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+
+### server widget show
+
+Show the public widget data: online count, invite, and voice channels.
+
+    Works for any server whose widget is enabled. Offline members are not listed.
+
+```
+discli server widget show SERVER
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+
 ---
 
 ## role
@@ -599,6 +926,38 @@ discli role edit <server> <role> [OPTIONS]
 | `--hoist` / `--no-hoist` | no | Toggle displaying role separately in sidebar |
 | `--mentionable` / `--no-mentionable` | no | Toggle whether role can be @-mentioned |
 
+### role move
+
+Change a role's position in the hierarchy. Position 0 is the bottom (just
+above `@everyone`). Needs Manage Roles.
+
+```
+discli role move <server> <role> <position> [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes | Server name or ID |
+| `ROLE` | yes | Role name or ID |
+| `POSITION` | yes | New position (>= 0) |
+| `--reason TEXT` | no | Audit log reason |
+
+### role sync
+
+Copy one role's permissions onto another. Only permissions are copied —
+name, color, hoist, and mentionable stay as they are. Needs Manage Roles.
+
+```
+discli role sync <server> <source> <target> [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes | Server name or ID |
+| `SOURCE` | yes | Role whose permissions are copied |
+| `TARGET` | yes | Role that receives them |
+| `--reason TEXT` | no | Audit log reason |
+
 ---
 
 ## member
@@ -617,6 +976,7 @@ discli member list <server> [OPTIONS]
 |-------------------|----------|---------|-------------|
 | `SERVER` | yes | | Server name or ID |
 | `--limit N` | no | 50 | Max members to list |
+| `--roles` | no | off | Include each member's roles and sort by role hierarchy |
 
 ### member info
 
@@ -690,6 +1050,80 @@ discli member timeout <server> <member> <duration> [OPTIONS]
 | `DURATION` | yes | Timeout duration in seconds (0 to remove timeout) |
 | `--reason TEXT` | no | Reason for timeout |
 | `--triggered-by TEXT` | no | User ID who triggered this action (for permission check) |
+
+### member bulk-ban
+
+Ban several users in one request, by user ID.
+
+    Accepts up to 200 IDs. Users who are not in the server can be banned by ID.
+
+Requires confirmation (use `--yes` to skip).
+
+```
+discli member bulk-ban SERVER USER-IDS... [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `USER-IDS` | yes |  |
+| `--delete-days` `INTEGER RANGE` | no | Days of the banned users' recent messages to delete (0-7). Default: `0`. |
+| `--reason` `TEXT` | no | Reason for the bans. |
+| `--triggered-by` `TEXT` | no | User ID who triggered this action (for permission check). |
+
+### member nick
+
+Set or clear a member's server nickname.
+
+```
+discli member nick SERVER MEMBER [NICKNAME] [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `MEMBER` | yes |  |
+| `NICKNAME` | no |  |
+| `--clear` | no | Remove the nickname instead of setting one. |
+| `--reason` `TEXT` | no | Audit log reason. |
+| `--triggered-by` `TEXT` | no | User ID who triggered this action. |
+
+### member prune
+
+Kick members who have been inactive for N days (default 7).
+
+    Use --dry-run first to see how many members would be removed.
+
+Requires confirmation (use `--yes` to skip).
+
+```
+discli member prune SERVER [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `--days` `INTEGER RANGE` | no | Remove members inactive for this many days (1-30). Default: `7`. |
+| `--dry-run` | no | Only report how many members would be pruned. |
+| `--reason` `TEXT` | no | Audit log reason. |
+| `--triggered-by` `TEXT` | no | User ID who triggered this action (for permission check). |
+
+### member search
+
+Search members by username or nickname.
+
+    Uses Discord's member search endpoint, which works without the Server
+    Members privileged intent.
+
+```
+discli member search SERVER QUERY [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `QUERY` | yes |  |
+| `--limit` `INTEGER` | no | Max results (1-100). Default: `10`. |
 
 ---
 
@@ -834,6 +1268,24 @@ discli webhook create <channel> <name>
 | `CHANNEL` | yes | Channel name or ID |
 | `NAME` | yes | Webhook name |
 
+### webhook edit
+
+Edit a webhook's stored name and/or avatar.
+
+```
+discli webhook edit <channel> <webhook> [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `CHANNEL` | yes | Channel name or ID |
+| `WEBHOOK` | yes | Webhook name or ID |
+| `--name TEXT` | no | New webhook name |
+| `--avatar PATH` | no | Path to an image to set as the webhook avatar |
+| `--reason TEXT` | no | Audit log reason |
+
+At least one of `--name` / `--avatar` is required.
+
 ### webhook delete
 
 Delete a webhook. Requires confirmation (use `--yes` to skip).
@@ -846,6 +1298,27 @@ discli webhook delete <channel> <webhook_id>
 |----------|----------|-------------|
 | `CHANNEL` | yes | Channel name or ID |
 | `WEBHOOK_ID` | yes | Webhook snowflake ID |
+
+### webhook send
+
+Send a message through a webhook, optionally under a custom identity.
+
+```
+discli webhook send CHANNEL WEBHOOK TEXT [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `CHANNEL` | yes |  |
+| `WEBHOOK` | yes |  |
+| `TEXT` | yes |  |
+| `--username` `TEXT` | no | Override the display name for this message. |
+| `--avatar-url` `TEXT` | no | Override the avatar for this message. |
+| `--thread` `TEXT` | no | Thread ID to post into. |
+| `--embed-title` `TEXT` | no | Embed title. |
+| `--embed-desc` `TEXT` | no | Embed description. |
+| `--embed-color` `TEXT` | no | Embed color (hex like ff0000). |
+| `--file` `PATH` | no | File to attach (repeatable). |
 
 ---
 
@@ -877,11 +1350,39 @@ discli event create <server> <name> <start_time> [OPTIONS]
 |-------------------|----------|-------------|
 | `SERVER` | yes | Server name or ID |
 | `NAME` | yes | Event name |
-| `START_TIME` | yes | Start time (ISO 8601 format) |
-| `--end-time TEXT` | no | End time (ISO 8601 format) |
+| `START_TIME` | yes | Start time (ISO 8601; no offset means UTC) |
+| `--end-time TEXT` | no | End time (ISO 8601; no offset means UTC) |
 | `--location TEXT` | no | Event location (for external events) |
 | `--channel TEXT` | no | Voice/stage channel for the event |
 | `--description TEXT` | no | Event description |
+
+Discord requires a privacy level for scheduled events; discli always sends
+guild-only, the only level Discord accepts.
+
+### event edit
+
+Edit a scheduled event. Only the options you pass change; everything else is
+left alone.
+
+```
+discli event edit <server> <event_id> [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes | Server name or ID |
+| `EVENT_ID` | yes | Event snowflake ID |
+| `--name TEXT` | no | New event name |
+| `--description TEXT` | no | New event description |
+| `--start-time TEXT` | no | New start time (ISO 8601; no offset means UTC) |
+| `--end-time TEXT` | no | New end time (ISO 8601; no offset means UTC) |
+| `--location TEXT` | no | New external location (makes this an external event) |
+| `--channel TEXT` | no | Move the event to another voice/stage channel |
+| `--status CHOICE` | no | `scheduled`, `active`, `completed`, or `canceled` |
+| `--reason TEXT` | no | Audit log reason |
+
+At least one option is required, and `--location` and `--channel` are
+mutually exclusive.
 
 ### event delete
 
@@ -895,6 +1396,20 @@ discli event delete <server> <event_id>
 |----------|----------|-------------|
 | `SERVER` | yes | Server name or ID |
 | `EVENT_ID` | yes | Event snowflake ID |
+
+### event subscribers
+
+List users who marked interest in a scheduled event.
+
+```
+discli event subscribers SERVER EVENT-ID [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `EVENT-ID` | yes |  |
+| `--limit` `INTEGER RANGE` | no | Max subscribers to return (1-100). Default: `100`. |
 
 ---
 
@@ -976,6 +1491,22 @@ discli audit show [OPTIONS]
 | Option | Required | Default | Description |
 |--------|----------|---------|-------------|
 | `--limit N` | no | 20 | Number of entries to show |
+
+### audit search
+
+Search the local audit log by text or filters. For Discord's own log of who
+did what in a server, use `discli server audit-log`.
+
+```
+discli audit search [QUERY] [OPTIONS]
+```
+
+| Option | Required | Default | Description |
+|--------|----------|---------|-------------|
+| `QUERY` | one of query/filters required | | Case-insensitive substring match across the whole entry |
+| `--command TEXT` | no | | Only entries whose command contains this text (e.g. `member`) |
+| `--user TEXT` | no | | Only entries performed by this user |
+| `--limit N` | no | 50 | Most recent matching entries to show |
 
 ### audit clear
 
@@ -1118,3 +1649,634 @@ List members in a voice channel. Read-only.
 ```
 discli voice members CHANNEL [--server NAME_OR_ID]
 ```
+### voice move
+
+Move a member to another voice channel.
+
+    The member must already be connected to voice, and the bot needs the
+    Move Members permission. This is a plain HTTP action -- it does not open
+    a voice connection, so it needs no voice extras.
+
+```
+discli voice move SERVER MEMBER CHANNEL [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `MEMBER` | yes |  |
+| `CHANNEL` | yes |  |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+### voice pause
+
+Pause current audio playback.
+
+```
+discli voice pause [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `--server` `TEXT` | no | Server name or ID. |
+
+### voice resume
+
+Resume paused audio playback.
+
+```
+discli voice resume [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `--server` `TEXT` | no | Server name or ID. |
+
+### voice set-status
+
+Set a voice channel's status line (up to 500 characters).
+
+    Needs the Set Voice Channel Status permission, plus Manage Channels when the
+    bot is not connected to that channel. `voice status` is the read-only
+    command for live connections.
+
+```
+discli voice set-status CHANNEL [TEXT] [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `CHANNEL` | yes |  |
+| `TEXT` | no |  |
+| `--clear` | no | Clear the status instead of setting it. |
+
+### voice stop
+
+Stop current audio playback.
+
+```
+discli voice stop [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `--server` `TEXT` | no | Server name or ID. |
+
+---
+
+## automod
+
+Manage AutoMod rules.
+
+### automod create
+
+Create an AutoMod rule.
+
+```
+discli automod create SERVER NAME [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `NAME` | yes |  |
+| `--trigger` `CHOICE` | yes | What the rule detects. One of: keyword, spam, keyword-preset, mention-spam, member-profile. |
+| `--keyword` `TEXT` | no | Keyword to match (repeatable). |
+| `--regex` `TEXT` | no | Regex pattern to match (repeatable). |
+| `--preset` `CHOICE` | no | Built-in word list (repeatable). One of: profanity, sexual-content, slurs. |
+| `--allow` `TEXT` | no | Term exempt from this rule (repeatable). |
+| `--mention-limit` `INTEGER` | no | Max mentions per message, for --trigger mention-spam. |
+| `--action` `CHOICE` | yes | What to do on a match (repeatable). One of: block, alert, timeout. |
+| `--alert-channel` `TEXT` | no | Channel for --action alert. |
+| `--timeout` `INTEGER` | no | Timeout length in seconds, for --action timeout. |
+| `--custom-message` `TEXT` | no | Message shown to the blocked member, for --action block. |
+| `--exempt-role` `TEXT` | no | Role exempt from this rule (repeatable). |
+| `--exempt-channel` `TEXT` | no | Channel exempt from this rule (repeatable). |
+| `--enable`, `--no-enable` | no | Whether the rule is active on creation. |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+### automod delete
+
+Delete an AutoMod rule.
+
+Requires confirmation (use `--yes` to skip).
+
+```
+discli automod delete SERVER RULE [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `RULE` | yes |  |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+### automod disable
+
+Disable an AutoMod rule without deleting it.
+
+```
+discli automod disable SERVER RULE [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `RULE` | yes |  |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+### automod edit
+
+Edit an AutoMod rule's name, keyword/regex/allow lists, or mention limit.
+
+    Keyword, regex, and allow lists are replaced wholesale, not appended to --
+    pass the full list you want the rule to end up with.
+
+    Not editable here: the action (block/alert/timeout), the alert channel, the
+    timeout duration, or whether the rule is enabled. Those are set with
+    `automod create`, `automod enable`, and `automod disable`.
+
+```
+discli automod edit SERVER RULE [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `RULE` | yes |  |
+| `--name` `TEXT` | no | New rule name. |
+| `--keyword` `TEXT` | no | Replace the keyword list (repeatable). |
+| `--regex` `TEXT` | no | Replace the regex list (repeatable). |
+| `--allow` `TEXT` | no | Replace the allow list (repeatable). |
+| `--mention-limit` `INTEGER` | no | New mention limit. |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+### automod enable
+
+Enable an AutoMod rule.
+
+```
+discli automod enable SERVER RULE [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `RULE` | yes |  |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+### automod list
+
+List AutoMod rules in a server.
+
+```
+discli automod list SERVER
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+
+---
+
+## bot
+
+Show the bot's own identity and change its avatar and server nickname.
+
+### bot identity set
+
+Change the bot's avatar and/or its nickname in one server.
+
+```
+discli bot identity set [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `--avatar` `FILE` | no | Image file for the bot's global avatar (PNG, JPEG, or GIF). |
+| `--server` `TEXT` | no | Server to change the bot's nickname in. |
+| `--nick` `TEXT` | no | Nickname for --server (up to 32 characters). |
+| `--clear-nick` | no | Clear the nickname in --server. |
+| `--reason` `TEXT` | no | Audit log reason for the nickname change. |
+
+### bot whoami
+
+Show the bot's user, its servers, and its permission bitfield in each.
+
+```
+discli bot whoami
+```
+
+---
+
+## emoji
+
+Manage custom server emoji.
+
+### emoji delete
+
+Delete a custom emoji.
+
+Requires confirmation (use `--yes` to skip).
+
+```
+discli emoji delete SERVER EMOJI [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `EMOJI` | yes |  |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+### emoji list
+
+List custom emoji in a server.
+
+```
+discli emoji list SERVER
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+
+### emoji rename
+
+Rename a custom emoji.
+
+```
+discli emoji rename SERVER EMOJI NEW-NAME [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `EMOJI` | yes |  |
+| `NEW-NAME` | yes |  |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+### emoji upload
+
+Upload a custom emoji from an image file.
+
+    Needs the Create Expressions permission, which Discord split out of
+    Manage Expressions in February 2026.
+
+```
+discli emoji upload SERVER NAME IMAGE [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `NAME` | yes |  |
+| `IMAGE` | yes |  |
+| `--role` `TEXT` | no | Restrict use to this role (repeatable). |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+---
+
+## interact
+
+Interactive components — modals, workflows, dashboards.
+
+### interact dashboard create
+
+Create a dashboard from a JSON spec file.
+
+```
+discli interact dashboard create SPEC-FILE [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SPEC-FILE` | yes |  |
+| `--channel` `TEXT` | yes | Channel name or ID. |
+
+### interact dashboard delete
+
+Delete a dashboard by ID.
+
+Requires confirmation (use `--yes` to skip).
+
+```
+discli interact dashboard delete DASHBOARD-ID [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `DASHBOARD-ID` | yes |  |
+| `--channel` `TEXT` | yes | Channel name or ID. |
+
+### interact modal
+
+Send a button that triggers a modal form.
+
+```
+discli interact modal TITLE [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `TITLE` | yes |  |
+| `--field`, `-f` `TEXT` | no | Field spec: "Label:style:required" (style=short|paragraph, required=required|optional). |
+| `--channel` `TEXT` | yes | Channel name or ID to send the button. |
+| `--server` `TEXT` | no | Server name or ID (optional). |
+
+### interact workflow start
+
+Start a workflow from a JSON definition file.
+
+```
+discli interact workflow start DEFINITION-FILE [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `DEFINITION-FILE` | yes |  |
+| `--channel` `TEXT` | yes | Channel name or ID. |
+| `--user` `TEXT` | yes | Target user ID. |
+
+---
+
+## invite
+
+Create, list, inspect, and revoke server invites.
+
+### invite create
+
+Create an invite to a channel, optionally launching an Activity or granting roles.
+
+```
+discli invite create CHANNEL [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `CHANNEL` | yes |  |
+| `--max-age` `INTEGER` | no | Seconds until the invite expires (0 = never). Default: `0`. |
+| `--max-uses` `INTEGER` | no | Number of uses before the invite expires (0 = unlimited). Default: `0`. |
+| `--temporary` | no | Grant temporary membership (kicked on disconnect). |
+| `--unique`, `--no-unique` | no | Force a new invite instead of reusing an equivalent one. |
+| `--activity` `TEXT` | no | Application ID of a Discord Activity to launch. Voice channels only. Find IDs in the Developer Portal or Discord's activity list. |
+| `--role` `TEXT` | no | Role granted to users who join with this invite (repeatable). Community servers only. |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+### invite delete
+
+Revoke an invite by code or URL.
+
+Requires confirmation (use `--yes` to skip).
+
+```
+discli invite delete CODE [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `CODE` | yes |  |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+### invite info
+
+Show details for an invite code or URL.
+
+```
+discli invite info CODE
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `CODE` | yes |  |
+
+### invite list
+
+List active invites for a server. Needs Manage Server.
+
+```
+discli invite list SERVER
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+
+---
+
+## schedule
+
+Run discli commands on a recurring schedule.
+
+### schedule add
+
+Add a schedule. Give either --time or --every.
+
+```
+discli schedule add NAME [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `NAME` | yes |  |
+| `--action` `TEXT` | yes | discli command to run, e.g. 'message send 123 "hi"'. |
+| `--time` `TEXT` | no | Daily wall-clock time, 24-hour HH:MM. |
+| `--tz` `TEXT` | no | IANA timezone for --time (default UTC), e.g. America/New_York. |
+| `--every` `TEXT` | no | Interval instead of a fixed time: 30s, 15m, 2h, 1d. |
+| `--count` `INTEGER` | no | Stop after this many runs (default: unlimited). |
+| `--force` | no | Overwrite an existing schedule with this name. |
+
+### schedule list
+
+List configured schedules.
+
+```
+discli schedule list
+```
+
+### schedule remove
+
+Remove a schedule.
+
+Requires confirmation (use `--yes` to skip).
+
+```
+discli schedule remove NAME
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `NAME` | yes |  |
+
+### schedule run
+
+Run the scheduler in the foreground until interrupted.
+
+    Each schedule becomes a discord.ext.tasks loop, so wall-clock times honour
+    their timezone, --count is respected, and transient failures retry with
+    exponential backoff instead of killing the schedule.
+
+```
+discli schedule run [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `--name` `TEXT` | no | Only run these schedules (repeatable). |
+
+### schedule run-now
+
+Run a schedule's action once, immediately.
+
+```
+discli schedule run-now NAME
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `NAME` | yes |  |
+
+---
+
+## setup
+
+Interactively configure discli: token, invite, profile, voice.
+
+    Walks through storing a bot token that has been checked against Discord,
+    generating an invite URL carrying the permissions you pick, choosing a
+    permission profile, and naming the environment variables voice providers
+    read. Ends with the same report `discli doctor` prints.
+
+    Every step shows what is already configured and offers to keep it, so
+    re-running this is safe.
+
+    Requires a terminal. With `--json`, or when stdin is piped, it exits 1
+    rather than blocking on a prompt nobody will answer -- use `config set
+    token` and `permission set` from scripts instead.
+
+```
+discli setup
+```
+
+---
+
+## soundboard
+
+List, upload, delete, and play soundboard sounds.
+
+### soundboard delete
+
+Delete a soundboard sound by ID or name.
+
+Requires confirmation (use `--yes` to skip).
+
+```
+discli soundboard delete SERVER SOUND [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `SOUND` | yes |  |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+### soundboard list
+
+List soundboard sounds in a server.
+
+```
+discli soundboard list SERVER
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+
+### soundboard play
+
+Play a soundboard sound in a voice channel.
+
+    Discord only accepts this from a user connected to that voice channel, so
+    the bot must already be in the channel. Discord's error is shown otherwise.
+
+```
+discli soundboard play SERVER VOICE-CHANNEL SOUND [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `VOICE-CHANNEL` | yes |  |
+| `SOUND` | yes |  |
+| `--source-server` `TEXT` | no | Server the sound comes from, when it is not this one (needs Use External Sounds). |
+
+### soundboard upload
+
+Upload a soundboard sound from an MP3 or OGG file (max 512 KB, 5.2 seconds).
+
+```
+discli soundboard upload SERVER NAME SOUND-FILE [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `NAME` | yes |  |
+| `SOUND-FILE` | yes |  |
+| `--volume` `FLOAT RANGE` | no | Playback volume, 0 to 1. Default: `1.0`. |
+| `--emoji` `TEXT` | no | Unicode emoji shown with the sound. |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+---
+
+## sticker
+
+List, upload, and delete custom server stickers.
+
+### sticker delete
+
+Delete a custom sticker by ID or name.
+
+Requires confirmation (use `--yes` to skip).
+
+```
+discli sticker delete SERVER STICKER [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `STICKER` | yes |  |
+| `--reason` `TEXT` | no | Audit log reason. |
+
+### sticker list
+
+List custom stickers in a server.
+
+```
+discli sticker list SERVER
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+
+### sticker upload
+
+Upload a sticker from a PNG, APNG, or Lottie JSON file.
+
+    Needs the Create Expressions permission. Files must be 512 KB or smaller;
+    names are 2-30 characters.
+
+```
+discli sticker upload SERVER NAME IMAGE [OPTIONS]
+```
+
+| Argument / Option | Required | Description |
+|-------------------|----------|-------------|
+| `SERVER` | yes |  |
+| `NAME` | yes |  |
+| `IMAGE` | yes |  |
+| `--emoji` `TEXT` | no | Emoji tag that suggests the sticker. Default: `⭐`. |
+| `--description` `TEXT` | no | Sticker description (2-100 characters). |
+| `--reason` `TEXT` | no | Audit log reason. |

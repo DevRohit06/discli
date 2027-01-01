@@ -50,8 +50,7 @@ def test_install_voice_recv_patches_idempotent():
 
     from discord.ext.voice_recv.opus import PacketDecoder
 
-    # Save the originals to restore after the test so we don't pollute the
-    # module for other tests that may depend on pristine class methods.
+    # Save the originals so the other tests see pristine classes.
     orig_decode = PacketDecoder._decode_packet
     orig_pop = PacketDecoder.pop_data
     had_dave_flag = getattr(PacketDecoder, "_discli_dave_patched", False)

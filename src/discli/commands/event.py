@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 import click
 import discord
 
@@ -8,6 +10,25 @@ from discli.utils import output, resolve_guild
 @click.group("event")
 def event_group():
     """Manage guild scheduled events."""
+
+
+def _parse_event_time(value: str, label: str) -> datetime:
+    """Parse an ISO timestamp, treating a bare one as UTC.
+
+    discord.py refuses naive datetimes ("start_time must be an aware
+    datetime") before any request goes out, and discli's help and docs show
+    offset-less examples, so a timestamp without an offset is interpreted as
+    UTC -- the same default `schedule --tz` uses.
+    """
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        raise click.ClickException(
+            f"Invalid {label} time format: {value} (use ISO format like 2026-04-01T18:00:00)"
+        )
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
 
 
 @event_group.command("list")
@@ -41,30 +62,33 @@ def event_list(ctx, server):
 @click.argument("server")
 @click.argument("name")
 @click.argument("start_time")
-@click.option("--end-time", default=None, help="End time (ISO format).")
+@click.option("--end-time", default=None, help="End time (ISO format; no offset means UTC).")
 @click.option("--description", default=None, help="Event description.")
 @click.option("--location", default=None, help="External location (makes this an external event).")
 @click.option("--channel", default=None, help="Voice/stage channel for the event.")
 @click.pass_context
 def event_create(ctx, server, name, start_time, end_time, description, location, channel):
-    """Create a scheduled event."""
-    from datetime import datetime
+    """Create a scheduled event.
+
+    START_TIME is ISO 8601; a timestamp without an offset is treated as UTC.
+    Events are created guild-only -- the only privacy level Discord accepts
+    for scheduled events.
+    """
 
     def action(client):
         async def _action(client):
             guild = await resolve_guild(client, server)
-            try:
-                start = datetime.fromisoformat(start_time)
-            except ValueError:
-                raise click.ClickException(f"Invalid start time format: {start_time} (use ISO format like 2026-04-01T18:00:00)")
-            kwargs = {"name": name, "start_time": start}
+            start = _parse_event_time(start_time, "start")
+            kwargs = {
+                "name": name,
+                "start_time": start,
+                # Discord requires privacy_level and discord.py omits it unless given; guild_only is the only level events allow.
+                "privacy_level": discord.PrivacyLevel.guild_only,
+            }
             if description:
                 kwargs["description"] = description
             if end_time:
-                try:
-                    kwargs["end_time"] = datetime.fromisoformat(end_time)
-                except ValueError:
-                    raise click.ClickException(f"Invalid end time format: {end_time}")
+                kwargs["end_time"] = _parse_event_time(end_time, "end")
             if location:
                 kwargs["location"] = location
                 kwargs["entity_type"] = discord.EntityType.external
@@ -87,6 +111,86 @@ def event_create(ctx, server, name, start_time, end_time, description, location,
     run_rest(ctx, action)
 
 
+@event_group.command("edit")
+@click.argument("server")
+@click.argument("event_id")
+@click.option("--name", default=None, help="New event name.")
+@click.option("--description", default=None, help="New event description.")
+@click.option("--start-time", default=None, help="New start time (ISO format; no offset means UTC).")
+@click.option("--end-time", default=None, help="New end time (ISO format; no offset means UTC).")
+@click.option("--location", default=None, help="New external location (makes this an external event).")
+@click.option("--channel", default=None, help="Move the event to another voice/stage channel.")
+@click.option(
+    "--status",
+    type=click.Choice(["scheduled", "active", "completed", "canceled"]),
+    default=None,
+    help="New event status.",
+)
+@click.option("--reason", default=None, help="Audit log reason.")
+@click.pass_context
+def event_edit(
+    ctx, server, event_id, name, description, start_time, end_time,
+    location, channel, status, reason,
+):
+    """Edit a scheduled event.
+
+    Pass the options that should change; everything else is left alone.
+    START_TIME and END_TIME are ISO 8601; a timestamp without an offset is
+    treated as UTC.
+    """
+    if not any([name, description is not None, start_time, end_time, location, channel, status]):
+        raise click.ClickException("Nothing to change. Pass at least one option; see --help.")
+    if location and channel:
+        raise click.ClickException("Pass either --location (external) or --channel (voice/stage), not both.")
+
+    def action(client):
+        async def _action(client):
+            guild = await resolve_guild(client, server)
+            event = await guild.fetch_scheduled_event(int(event_id))
+
+            kwargs = {}
+            if name is not None:
+                kwargs["name"] = name
+            if description is not None:
+                kwargs["description"] = description
+            if start_time:
+                kwargs["start_time"] = _parse_event_time(start_time, "start")
+            if end_time:
+                kwargs["end_time"] = _parse_event_time(end_time, "end")
+            if location:
+                kwargs["location"] = location
+                kwargs["entity_type"] = discord.EntityType.external
+                if not kwargs.get("end_time") and event.end_time is None:
+                    raise click.ClickException("External events require an end time (--end-time).")
+            elif channel:
+                from discli.utils import resolve_channel
+
+                ch = await resolve_channel(client, channel)
+                kwargs["channel"] = ch
+                if isinstance(ch, discord.StageChannel):
+                    kwargs["entity_type"] = discord.EntityType.stage_instance
+                else:
+                    kwargs["entity_type"] = discord.EntityType.voice
+            if status:
+                kwargs["status"] = discord.EventStatus[status]
+            if reason:
+                kwargs["reason"] = reason
+
+            updated = await event.edit(**kwargs)
+            changed = sorted(kwargs)
+            if "reason" in changed:
+                changed.remove("reason")
+            data = {
+                "id": str(event.id),
+                "name": updated.name if updated is not None else name,
+                "changed": changed,
+            }
+            output(ctx, data, plain_text=f"Updated event '{data['name']}': {', '.join(changed)}")
+        return _action(client)
+
+    run_rest(ctx, action)
+
+
 @event_group.command("delete")
 @click.argument("server")
 @click.argument("event_id")
@@ -105,4 +209,31 @@ def event_delete(ctx, server, event_id):
             audit_log("event delete", {"server": server, "event_id": event_id})
             output(ctx, {"id": event_id, "deleted": True}, plain_text=f"Deleted event '{name}'")
         return _action(client)
+    run_rest(ctx, action)
+
+
+@event_group.command("subscribers")
+@click.argument("server")
+@click.argument("event_id")
+@click.option("--limit", default=100, show_default=True, type=click.IntRange(1, 100),
+              help="Max subscribers to return (1-100).")
+@click.pass_context
+def event_subscribers(ctx, server, event_id, limit):
+    """List users who marked interest in a scheduled event."""
+
+    def action(client):
+        async def _action(client):
+            guild = await resolve_guild(client, server)
+            try:
+                event = await guild.fetch_scheduled_event(int(event_id))
+            except ValueError:
+                raise click.ClickException(f"Event ID must be numeric: {event_id}")
+            users = [
+                {"id": str(u.id), "name": str(u)}
+                async for u in event.users(limit=limit)
+            ]
+            plain_lines = [f"{u['name']} (ID: {u['id']})" for u in users]
+            output(ctx, users, plain_text="\n".join(plain_lines) if plain_lines else "No subscribers.")
+        return _action(client)
+
     run_rest(ctx, action)

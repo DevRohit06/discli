@@ -31,7 +31,7 @@ async def main():
     )
 
     req = 0
-    streams = {}  # stream_id tracking
+    streams = {}
 
     async def send(action: str, **kwargs):
         nonlocal req
@@ -55,18 +55,15 @@ async def main():
             data = json.loads(line.decode().strip())
             event = data.get("event")
 
-            # ── Ready ──
             if event == "ready":
                 print(f"Connected as {data['bot_name']}", file=sys.stderr)
 
-            # ── Track responses ──
             elif event == "response":
                 if "stream_id" in data:
                     streams["last"] = data["stream_id"]
                 if data.get("error"):
                     log(f"ERROR: {data['error']}")
 
-            # ── Message: send test menu ──
             elif event == "message" and not data.get("is_bot"):
                 if not data.get("mentions_bot"):
                     continue
@@ -85,7 +82,6 @@ async def main():
                 elif "stream" in content:
                     await test_streaming(send, data, streams)
                 else:
-                    # Send the main test menu
                     await send("reply",
                         channel_id=data["channel_id"],
                         message_id=data["message_id"],
@@ -101,7 +97,6 @@ async def main():
                         ],
                     )
 
-            # ── Component Interaction ──
             elif event == "component_interaction":
                 cid = data.get("custom_id", "")
                 itk = data["interaction_token"]
@@ -136,7 +131,6 @@ async def main():
                                content="Starting stream test...", ephemeral=True)
                     await test_streaming(send, data, streams)
 
-                # ── Button test handlers ──
                 elif cid == "btn_approve":
                     await send("interaction_respond", interaction_token=itk,
                                content=f"✅ {user} approved!", ephemeral=False)
@@ -153,7 +147,6 @@ async def main():
                             {"type": "button", "label": "Done", "style": "secondary", "custom_id": "x", "disabled": True},
                         ]])
 
-                # ── Select test handlers ──
                 elif cid == "color_select":
                     color = values[0] if values else "none"
                     color_hex = {"red": "ED4245", "blue": "5865F2", "green": "57F287", "yellow": "FEE75C"}.get(color, "99AAB5")
@@ -173,7 +166,6 @@ async def main():
                     await send("interaction_respond", interaction_token=itk,
                                content=f"Unhandled component: `{cid}`", ephemeral=True)
 
-            # ── Modal Submit ──
             elif event == "modal_submit":
                 itk = data["interaction_token"]
                 fields = data.get("fields", {})
@@ -194,7 +186,6 @@ async def main():
                         "footer": f"Submitted by {data.get('user', '?')}",
                     })
 
-            # ── Voice/other events (just log) ──
             elif event in ("voice_state", "member_join", "member_remove"):
                 log(f"Event: {event} — {json.dumps(data)[:100]}")
 
@@ -204,7 +195,6 @@ async def main():
         proc.terminate()
 
 
-# ── Test Functions ──
 
 async def test_buttons(send, ctx):
     ch = ctx.get("channel_id", ACTIVE_CHANNEL)

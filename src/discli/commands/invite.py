@@ -2,7 +2,7 @@ import click
 import discord
 
 from discli.client import run_rest
-from discli.utils import output, resolve_channel, resolve_guild
+from discli.utils import output, resolve_channel, resolve_guild, resolve_role
 
 
 @click.group("invite")
@@ -93,10 +93,16 @@ def invite_list(ctx, server):
         "Find IDs in the Developer Portal or Discord's activity list."
     ),
 )
+@click.option(
+    "--role",
+    "roles",
+    multiple=True,
+    help="Role granted to users who join with this invite (repeatable). Community servers only.",
+)
 @click.option("--reason", default=None, help="Audit log reason.")
 @click.pass_context
-def invite_create(ctx, channel, max_age, max_uses, temporary, unique, activity, reason):
-    """Create an invite to a channel, optionally launching an Activity."""
+def invite_create(ctx, channel, max_age, max_uses, temporary, unique, activity, roles, reason):
+    """Create an invite to a channel, optionally launching an Activity or granting roles."""
     from discli.security import audit_log
 
     if activity is not None:
@@ -121,8 +127,7 @@ def invite_create(ctx, channel, max_age, max_uses, temporary, unique, activity, 
                 "reason": reason,
             }
             if activity_id is not None:
-                # Discord only launches embedded applications from voice
-                # channels; fail here rather than on an opaque 400.
+                # Embedded apps only launch from voice channels; fail here rather than on an opaque 400.
                 if not isinstance(ch, discord.VoiceChannel):
                     raise click.ClickException(
                         "Activity invites require a voice channel. "
@@ -130,6 +135,53 @@ def invite_create(ctx, channel, max_age, max_uses, temporary, unique, activity, 
                     )
                 kwargs["target_type"] = discord.InviteTarget.embedded_application
                 kwargs["target_application_id"] = activity_id
+
+            if roles:
+                # create_invite() has no role_ids parameter, so use the HTTP layer.
+                # Re-fetch the guild: REST channels have no cached guild.
+                from discord.http import Route
+
+                from discli.utils import fetch_raw_channel
+
+                raw_channel = await fetch_raw_channel(client, ch.id)
+                guild = await resolve_guild(client, str(raw_channel["guild_id"]))
+                role_ids = [int((await resolve_role(guild, r)).id) for r in roles]
+                # Non-expiring invites must not grant admin or moderation roles: anyone with the link gets them.
+                raw_roles = {int(r["id"]): int(r["permissions"]) for r in await client.http.get_roles(guild.id)}
+                from discli.security import privileged_grants
+
+                for rid, role_name in zip(role_ids, roles):
+                    perms = discord.Permissions(raw_roles.get(rid, 0))
+                    risky = privileged_grants(perms)
+                    if risky:
+                        raise click.ClickException(
+                            f"Role '{role_name}' grants {', '.join(risky)}; invites cannot grant "
+                            "privileged roles. Grant those roles by hand instead."
+                        )
+                payload = {
+                    "max_age": max_age,
+                    "max_uses": max_uses,
+                    "temporary": temporary,
+                    "unique": unique,
+                    "role_ids": role_ids,
+                }
+                raw = await client.http.request(
+                    Route("POST", "/channels/{channel_id}/invites", channel_id=ch.id),
+                    json=payload,
+                    reason=reason,
+                )
+                code = raw["code"]
+                data = {
+                    "code": code,
+                    "url": f"https://discord.gg/{code}",
+                    "channel": ch.name,
+                    "max_age": max_age,
+                    "max_uses": max_uses or None,
+                    "role_ids": [str(r) for r in role_ids],
+                }
+                audit_log("invite create", {"channel": channel, "code": code, "roles": list(roles)})
+                output(ctx, data, plain_text=f"{data['url']} -> #{ch.name} (roles: {', '.join(roles)})")
+                return
 
             invite = await ch.create_invite(**kwargs)
             data = _serialize(invite)
